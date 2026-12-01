@@ -6,7 +6,7 @@
 import { chmodSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
-import { APPS, DATA, PROFILE_LABELS } from '../config.ts'
+import { ADMOB_NATIVE_REPORT, APPS, DATA, PROFILE_LABELS } from '../config.ts'
 import { ago, cut, empty, esc, pill, section, stale } from '../core/html.ts'
 import { NotConfigured, type Alert, type Module } from '../core/types.ts'
 import { bridgePage, initBridge, lastSeen, loggedOut, type PageResult } from '../lib/bridge.ts'
@@ -98,9 +98,28 @@ export function appPaths(p: Pick<PageResult, 'text' | 'links'>, dev: string): Re
 }
 
 type Vital = { key: string; account: string; crash: number | null; anr: number | null; url?: string; error?: string; sample?: string
+  rating?: number | null /* Play Console's default Google Play rating, for the kpi module (owner 19/11) */
   bad?: string[] /* Play's own "Hành vi xấu" cards on the overview, e.g. "Mức sử dụng bộ nhớ, bản 165 (2.0.63), hạn khắc phục thg 2 2027" */ }
 type Earnings = { today: number | null; yesterday: number | null; month: number | null; lastMonth: number | null; sample?: string; error?: string }
-export type ConsolesData = { vitals: Vital[]; admob?: Earnings /* absent when AdMob is off in this copy */ }
+// native: the KPI's Native CTR by app key, from the saved report of admobNativeReport (absent when none is set)
+export type ConsolesData = { vitals: Vital[]; admob?: Earnings /* absent when AdMob is off in this copy */; native?: { ctr: Record<string, number>; error?: string } }
+
+/** Native CTR by app key from an AdMob report page whose CTR chart compares Apps: the legend reads "<app> (Android)",
+ *  ":", "11.19%" (2026-11-20; charts render in the bridge's minimized window, the table does not). An app matches the
+ *  one entry holding its storeTitle (else name); none or several = no number. The chart shows the top 5 apps. */
+export function nativeCtrOf(text: string, apps = APPS): Record<string, number> {
+  const l = text.split('\n').map(s => s.trim()).filter(Boolean)
+  const i = l.findIndex((x, k) => x === 'CTR' && /^Top Apps by /.test(l[k + 1] ?? ''))
+  const seen: [string, number][] = []
+  for (let j = i + 2; i >= 0 && j < l.length && !/^Top .+ by /.test(l[j]) && l[j] !== 'See more'; j++)
+    if (l[j + 1] === ':' && /^[\d.,]+%$/.test(l[j + 2] ?? '')) { seen.push([l[j].toLowerCase(), Number(l[j + 2].replace(/[,%]/g, '')) / 100]); j += 2 }
+  const out: Record<string, number> = {}
+  for (const a of apps) {
+    const hit = seen.filter(([n]) => n.includes((a.storeTitle ?? a.name).toLowerCase()))
+    if (hit.length === 1) out[a.key] = hit[0][1]
+  }
+  return out
+}
 
 /** Play's "Hành vi xấu" (bad behavior) cards on a vitals overview, in words: the metric, its value, the release, the fix
  *  deadline. Seen 2026-11-11: Idol's ANR card names the metric after the flag, Brain's memory card names it before.
@@ -122,6 +141,18 @@ export function badBehavior(text: string): string[] {
     if (metric) out.push([`${metric}${value ? ` ${value}` : ''}`, release ? `bản ${release}` : '', deadline ? `hạn khắc phục ${deadline}` : ''].filter(Boolean).join(', '))
   })
   return [...new Set(out)]
+}
+
+/** The default Google Play rating on an app's Ratings page (user-feedback/ratings, seen 2026-11-19 on four apps): each
+ *  card is value, "star", label, so the number sits two lines BEFORE its label; the line after the label is the next
+ *  card's (the 28-day average). Play writes it "4.644" in Vietnamese too, while counts on the same page use "." for
+ *  thousands ("24.950 Người dùng"): only one digit, a separator and up to three decimals in 1–5 is taken. Exported for tests. */
+export function playRating(text: string) {
+  const l = text.normalize('NFC').split('\n').map(x => x.trim())
+  const i = l.findIndex(x => /^(?:điểm đánh giá mặc định trên google play|default google play rating)$/i.test(x))
+  const m = i >= 2 && l[i - 1] === 'star' ? /^([1-5])(?:[.,](\d{1,3}))?$/.exec(l[i - 2]) : null
+  const v = m ? Number(`${m[1]}.${m[2] ?? 0}`) : null
+  return v != null && v <= 5 ? v : null
 }
 
 // The overview folds its metric sections on an app Play has flagged (2026-11-11: XRemote, Brain, Idol showed no rate, XCast
@@ -155,7 +186,11 @@ async function playVitals(db: DatabaseSync, signal: AbortSignal): Promise<Vital[
     })
   })
   const overview = (appPath: string) => `https://play.google.com/console/u/0${appPath}/vitals/metrics/overview`
-  const pages = await Promise.all(apps.map(a => 'appPath' in a ? page(overview(a.appPath)) : null))
+  const ratings = (appPath: string) => `https://play.google.com/console/u/0${appPath}/user-feedback/ratings`
+  const [pages, ratingPages] = await Promise.all([
+    Promise.all(apps.map(a => 'appPath' in a ? page(overview(a.appPath)) : null)),
+    Promise.all(apps.map(a => 'appPath' in a ? page(ratings(a.appPath), FULL_WAIT) : null)),
+  ])
   // the console follows the profile's language (Vietnamese; labels confirmed on XCast's page 2026-11-11). The overview
   // folds its sections now and then (XRemote and Brain at 07:05, XCast at 09:29 the same day): a rate it does not show
   // comes from that metric's detail page, read in full
@@ -169,7 +204,8 @@ async function playVitals(db: DatabaseSync, signal: AbortSignal): Promise<Vital[
     rates[w.i]![w.m] = detailPct(d.text, w.m === 'crash' ? CRASH : ANR)
   })
   return apps.map((a, i): Vital => {
-    const base = { key: a.app.key, account: a.acc.account, crash: null, anr: null }
+    const r = ratingPages[i], rating = r && !(r instanceof Error) ? (sample(`play-rating-${a.app.key}`, r), playRating(r.text)) : null
+    const base = { key: a.app.key, account: a.acc.account, crash: null, anr: null, rating }
     if (!('appPath' in a)) return { ...base, error: a.error, sample: a.sample }
     const url = overview(a.appPath), p = pages[i]!
     if (p instanceof Error) return { ...base, url, error: p.message }
@@ -185,6 +221,16 @@ async function admob(db: DatabaseSync, signal: AbortSignal): Promise<Earnings> {
   const f = sample('admob-home', p)
   const e = { today: moneyAfter(p.text, /today so far/), yesterday: moneyAfter(p.text, /yesterday/), month: moneyAfter(p.text, /this month so far/), lastMonth: moneyAfter(p.text, /last month/), sample: f }
   return Object.values(e).slice(0, 4).every(x => x == null) ? { ...e, error: 'đọc được trang nhưng chưa nhận ra số (cần hiệu chỉnh)' } : e
+}
+
+async function admobNative(db: DatabaseSync, signal: AbortSignal): Promise<NonNullable<ConsolesData['native']>> {
+  try {
+    const p = await bridgePage(db, 'publisher', ADMOB_NATIVE_REPORT, signal, FULL_WAIT)
+    if (loggedOut(p.finalUrl)) throw new Error(`${PROFILE_LABELS.publisher} chưa đăng nhập AdMob`)
+    sample('admob-native', p)
+    const ctr = nativeCtrOf(p.text)
+    return Object.keys(ctr).length ? { ctr } : { ctr, error: 'đọc được báo cáo nhưng không thấy biểu đồ CTR so theo App (cần chọn "App" ở biểu đồ CTR rồi lưu báo cáo)' }
+  } catch (e) { if (signal.aborted) throw e; return { ctr: {}, error: (e as Error).message } }
 }
 
 const fmt = (v: number | null, digits = 2) => v == null ? '—' : v.toLocaleString('vi-VN', { minimumFractionDigits: digits, maximumFractionDigits: digits })
@@ -215,14 +261,16 @@ export const consoles: Module<ConsolesData> = {
   async collect({ db, signal }) {
     if (OFF) throw new NotConfigured(OFF)
     // two Chrome profiles, two extensions: Play and AdMob are read at the same time
-    const [vitals, earn] = await Promise.all([
+    const [vitals, earn, native] = await Promise.all([
       !PLAY_ON ? [] : playVitals(db, signal).catch(e => { if (signal.aborted) throw e; return [{ key: '*', account: '', crash: null, anr: null, error: (e as Error).message }] as Vital[] }),
       !ADMOB_ON ? undefined : admob(db, signal).catch(e => { if (signal.aborted) throw e; return { today: null, yesterday: null, month: null, lastMonth: null, error: (e as Error).message } as Earnings }),
+      // one more page for the KPI's Native CTR (plan §17g); its failure only leaves the KPI on Databuckets' number
+      ADMOB_ON && ADMOB_NATIVE_REPORT ? admobNative(db, signal) : undefined,
     ])
     // fails only when every half this copy reads failed
     if ((!PLAY_ON || vitals.every(x => x.error)) && (!earn || earn.error))
       throw new Error([PLAY_ON && `Play: ${vitals[0]?.error}`, earn && `AdMob: ${earn.error}`].filter(Boolean).join(' · '))
-    return { vitals, admob: earn }
+    return { vitals, admob: earn, native }
   },
 
   css: String.raw`

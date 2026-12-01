@@ -2,7 +2,7 @@
 // specific to one AI (CLI arguments, permission rules, its output) is in its own file: lib/claude.ts for Claude Code.
 import { existsSync } from 'node:fs'
 import { join, sep } from 'node:path'
-import { AI, APPS, CHROME_BROWSERS, ENABLED, HOME, RC_DIR, rcKeyPath } from '../../config.ts'
+import { AI, APPS, CHROME_BROWSERS, ENABLED, HOME, PORT, RC_DIR, rcKeyPath } from '../../config.ts'
 import * as claude from '../../lib/claude.ts'
 import type { RunMode, Task, TurnKind } from './store.ts'
 
@@ -71,8 +71,19 @@ export const NOTES_RULE = [
   `- Memory chung của owner (nguồn dữ liệu, tài khoản, quy ước chung), KHÁC memory của repo đã có sẵn trong ngữ cảnh: ${join(HOME, '.claude/projects', claude.projectDir(HOME), 'memory/MEMORY.md')}. Đọc khi task cần.`,
 ].join('\n')
 
+// Every turn: the apps' company KPI scores (owner 20/11: so a task sees which metrics fall short and what to improve). The
+// kpi module's local JSON, not data/ (denied: it holds the hub's keys). Only in a copy that runs kpi. ponytail: PORT as
+// the runner sees it; it loads no .env, so a PORT set only there would point elsewhere.
+const KPI_APPS = APPS.filter(a => a.kpiType)
+export const KPI_RULE = ENABLED.has('kpi') && KPI_APPS.length ? [
+  `Điểm KPI công ty của ${KPI_APPS.map(a => a.name).join(', ')} (bộ chỉ số công ty, hub lấy mỗi sáng): curl -s http://127.0.0.1:${PORT}/report/kpi.json`,
+  'Mỗi app: tổng điểm theo từng thang (mainScale là thang công ty chấm app đó), rồi từng chỉ số của thang chính, mất nhiều điểm nhất trước:',
+  'giá trị, chuẩn, mức đạt, điểm mất, nguồn số (note). Đọc khi task chạm chất lượng app, quảng cáo, retention, bán gói, hoặc khi cần chọn',
+  'việc nên cải thiện; nói rõ chỉ số nào, đang mất bao nhiêu điểm. Chỉ số ghi "Trang công ty nhập tay" thì hub không có số. Chỉ đọc.',
+].join('\n') : ''
+
 /** The system prompt of every turn, whatever the AI (it adds its own, e.g. Claude's browser rule). */
-export const SYSTEM_RULES = [RC_RULE, NOTES_RULE].filter(Boolean)
+export const SYSTEM_RULES = [RC_RULE, KPI_RULE, NOTES_RULE].filter(Boolean)
 
 const TQ = '"""'
 

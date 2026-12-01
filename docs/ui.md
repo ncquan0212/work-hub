@@ -204,3 +204,15 @@ Trang chỉ đọc lại code khi khởi động lại tiến trình. Cần dữ
   "Số ngày trước khi kết luận" (1–28, mặc định 7). Lưu form giữ giờ RC chính xác tới giây khi phút không đổi.
 - **Tổng quan của đợt:** `.kv` và `.tag` trong `.track-aside` được xuống dòng (condition RC dài như
   `AB_NativeCollap_Close_1103` không kéo rộng panel ở 360 px).
+
+## Trang Điểm KPI (module `kpi`)
+
+Vẽ như trang KPI của công ty (owner 25/11), bằng token của hub.
+- **Panel:** 4 ô đếm trên bảng (chấm màu, nhãn, số; không nền), bảng có chip thang chính, user mới 7 ngày, điểm thang chính
+  cùng thanh `progress.kpi-bar` trên một hàng, chữ "Đạt chuẩn / Gần đạt / Chưa đạt" bên dưới. Thang phụ in nhạt.
+- **Trang `/report/kpi/:app`:** 3 ô tổng (thang chính viền tím), dòng mẫu 7 ngày, "Cách tính điểm" gập trong `details`. Mỗi chỉ
+  số: tên, mô tả, nguồn, giá trị, rồi mỗi thang một ô `.kpi-chip` tô nền theo mức đạt (`--good-bg`, `--warn-bg`, `--bad-bg`;
+  chưa có số `--mute-bg`), luôn kèm chữ "Đạt N%" và điểm, nên màu không đứng một mình. Thang chính viền tím và ghi ", chính".
+  Thang không tính chỉ số, hay chỉ số chưa đủ mẫu: ô viền nét đứt, không nền. Quá trần: chip "Vượt trần" và "thật N%, tính
+  M%" (không cho chỉ số chất lượng). Ô này là chip trạng thái như `pill`, không phải thẻ, nên được có nền trong panel.
+- 3 ô thang nằm cùng hàng ở mọi chiều rộng (360 px vẫn vừa, chữ trong ô tự xuống dòng); từ 60rem chúng sang bên phải tên.

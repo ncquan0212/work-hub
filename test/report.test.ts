@@ -7,7 +7,7 @@ import { test } from 'node:test'
 import { APPS } from '../src/config.ts'
 import { normEql, parseQueryResults } from '../src/lib/databuckets.ts'
 import { chiSquare, movingAvg, outlier, twoProp } from '../src/lib/stats.ts'
-import { COHORT, cohortPoint, METRICS, point } from '../src/modules/report/metrics.ts'
+import { COHORT, cohortPoint, METRICS, metricsFor, point } from '../src/modules/report/metrics.ts'
 import { bucketDay, cohortQueries, completeDays, eql, formatQueries, pairs, toCohort, toFacts } from '../src/modules/report/queries.ts'
 
 const near = (a: number | null | undefined, b: number, eps = 1e-6) => assert.ok(a != null && Math.abs(a - b) < eps, `${a} ≉ ${b}`)
@@ -141,4 +141,21 @@ test('a copy that has not set a source up says so (NotConfigured), and calls not
     assert.match(one.consoles, /^NotConfigured: Play Console cần playDev/)
     assert.match(one.gmail, /^NotConfigured: .*chromeProfiles\.publisher/)
   } finally { rmSync(keys, { recursive: true, force: true }) }
+})
+
+test('XCast connect rate = cast_connected ÷ DAU; a day pulled before the event joined the query is no data, not 0%', () => {
+  const now = Date.parse('2026-11-08T01:00:00Z'), pkg = 'com.example.xcast'
+  const facts = toFacts('appEvents', [
+    { time: 'Thu Nov  5 00:00:00 2026', app_id: pkg, event_name: 'cast_connected', events: 1, users: 1 },
+    { time: 'Fri Nov  6 00:00:00 2026', app_id: pkg, event_name: 'cast_connected', events: 40, users: 30 },
+    { time: 'Sat Nov  7 00:00:00 2026', app_id: pkg, event_name: 'cast_started', events: 9, users: 5 },
+    { time: 'Sun Nov  8 00:00:00 2026', app_id: pkg, event_name: 'cast_connected', events: 3, users: 2 },
+  ], now, ['xcast'])
+  const day = (d: string) => new Map([['session_start.users', 1000], ...facts.filter(f => f.day === d).map(f => [f.key, f.value] as [string, number])])
+  const cast = metricsFor('xcast').find(m => m.id === 'connect_cast')!
+  assert.deepEqual(point(cast, day('2026-11-06')), { num: 30, den: 1000 })
+  assert.deepEqual(point(cast, day('2026-11-07')), { num: 0, den: 1000 }) // pulled, nobody connected: a real 0
+  assert.equal(point(cast, new Map([['ev._ran', 1], ['session_start.users', 1000], ['remote_tv_connected.users', 20]])), null)
+  assert.ok(!metricsFor('xcast').some(m => m.id === 'connect'))
+  assert.ok(metricsFor('xremote').some(m => m.id === 'connect') && !metricsFor('xremote').some(m => m.id === 'connect_cast'))
 })

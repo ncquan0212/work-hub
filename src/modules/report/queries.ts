@@ -22,7 +22,7 @@ export const APP_EVENTS = [
   // Idol (prank_call_* / chat_open are Tier1-only outside the whitelist; enter_screen_* pass everywhere)
   'idol_select', 'prank_call_start', 'prank_call_answer', 'prank_call_end', 'chat_open', 'surprise_show', 'surprise_accept', 'enter_screen_call', 'enter_screen_chat',
   // XRemote / XCast
-  'remote_tv_connected', 'remote_key_pressed', 'cast_started', 'cast_played', 'mirror_start_result',
+  'remote_tv_connected', 'cast_connected', 'remote_key_pressed', 'cast_started', 'cast_played', 'mirror_start_result',
 ]
 
 const list = (xs: string[]) => xs.map(x => `'${x.replace(/'/g, '')}'`).join(', ')
@@ -76,6 +76,9 @@ const RAN: Record<string, string> = { formats: 'fmt._ran', appEvents: 'ev._ran',
 export function toFacts(kind: 'core' | 'formats' | 'appEvents' | 'idolModes', rows: Row[], now: number, apps: string[] = APPS.map(a => a.key)): Fact[] {
   const keep = completeDays(rows, now), out: Fact[] = []
   if (RAN[kind]) for (const day of keep) for (const app of apps) out.push({ app, day, key: RAN[kind], value: 1 })
+  // every event asked for gets a 0 first (a row then overwrites it), so a missing fact means "not pulled": an event added to
+  // APP_EVENTS later has no fact on the days pulled before (a metric with that fact as its base shows no data there)
+  if (kind === 'appEvents') for (const day of keep) for (const app of apps) for (const e of APP_EVENTS) out.push({ app, day, key: `${e}.users`, value: 0 }, { app, day, key: `${e}.n`, value: 0 })
   for (const r of rows) {
     const day = bucketDay(r.time), app = appKey.get(String(r.app_id))
     if (!app || !keep.has(day)) continue

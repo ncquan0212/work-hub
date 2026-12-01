@@ -64,7 +64,11 @@ export const METRICS: MetricDef[] = [
     note: 'số thay thế ngoài Tier1 (owner chốt 08/11); không tách video/audio' },
   { id: 'screen_chat', label: 'DAU vào màn chat (mọi nước)', unit: 'pct', group: 'app', base: 'ev._ran', apps: ['idol'], num: ['enter_screen_chat.users'], den: ['session_start.users'] },
 
-  { id: 'connect', label: 'DAU kết nối TV', unit: 'pct', group: 'app', base: 'ev._ran', apps: ['xremote', 'xcast'], num: ['remote_tv_connected.users'], den: ['session_start.users'] },
+  { id: 'connect', label: 'DAU kết nối TV', unit: 'pct', group: 'app', base: 'ev._ran', apps: ['xremote'], num: ['remote_tv_connected.users'], den: ['session_start.users'] },
+  // XCast connects most TVs for casting, and only pairing brands on the remote: it counts cast connects (D28). Base =
+  // its own fact: a day pulled before cast_connected joined the query has none, so it reads "no data", never 0%.
+  { id: 'connect_cast', label: 'DAU kết nối cast', unit: 'pct', group: 'app', base: 'cast_connected.users', apps: ['xcast'], num: ['cast_connected.users'], den: ['session_start.users'],
+    note: 'user cast_connected ÷ DAU: chọn TV ở danh sách, onboarding, ghép đôi lỗi chuyển sang cast. Không gồm kết nối remote, và cả lúc app tự nối cast (sau ghép đôi remote, từ thông báo Wi-Fi, phiên Google Cast còn giữ): app chưa ghi event cho các lần đó' },
   { id: 'keys', label: 'Phím bấm / user có bấm', unit: 'num', group: 'app', base: 'ev._ran', apps: ['xremote', 'xcast'], num: ['remote_key_pressed.n'], den: ['remote_key_pressed.users'] },
   { id: 'cast', label: 'DAU cast', unit: 'pct', group: 'app', base: 'ev._ran', apps: ['xremote', 'xcast'], num: ['cast_started.users'], den: ['session_start.users'] },
   { id: 'cast_ok', label: 'Cast phát được / bắt đầu', unit: 'pct', group: 'app', base: 'ev._ran', apps: ['xcast', 'xremote'], num: ['cast_played.n'], den: ['cast_started.n'] },

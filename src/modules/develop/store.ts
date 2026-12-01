@@ -28,7 +28,8 @@ export type Turn = { id: number; task_id: number; kind: TurnKind; prompt: string
   started_at: number | null; ended_at: number | null; cost_usd: number | null /* session total after this turn */; error: string | null; created_at: number
   waiting: number /* 1: running, Claude's turn is over and it waits on its background job; a reply goes straight in */
   said: string | null /* a reply: the owner's own text, worded by the runner for the session it joins */
-  model_used: string | null /* the model claude ran, from its init event ("claude-fable-5-1") */ }
+  model_used: string | null /* the model claude ran, from its init event ("claude-fable-5-1") */
+  auto: number /* 1: queued by the hub itself (idle compact, plan §16), not by the owner */ }
 export type Activity = { task_id: number; turn_id: number; at: number; text: string }
 /** An image the owner attached to a message. `path` is absolute; `mime` is what the file was checked and stored as. */
 export type DevFile = { id: number; task_id: number; message_id: number; mime: string; path: string; bytes: number; at: number }
@@ -64,7 +65,7 @@ export function initStore(db: DatabaseSync) {
     ['develop_tasks', 'chrome', 'integer not null default 0'], ['develop_turns', 'files', 'text'], ['develop_tasks', 'isolated', 'integer not null default 0'],
     ['develop_turns', 'waiting', 'integer not null default 0'], ['develop_turns', 'said', 'text'], ['develop_turns', 'model_used', 'text'],
     ['develop_tasks', 'context_used', 'integer'], ['develop_tasks', 'context_window', 'integer'], ['develop_tasks', 'context_at', 'integer'], ['develop_tasks', 'compact_at', 'integer'],
-    ['develop_tasks', 'context_model', 'text']]) {
+    ['develop_tasks', 'context_model', 'text'], ['develop_turns', 'auto', 'integer not null default 0']]) {
     const have = (db.prepare(`pragma table_info(${table})`).all() as { name: string }[]).some(x => x.name === c)
     if (!have) try { db.exec(`alter table ${table} add column ${c} ${def}`) } catch { /* added by the other process */ }
   }
@@ -152,6 +153,25 @@ export function noteCompact(db: DatabaseSync, taskId: number, now = Date.now()) 
   // the figure before it moves a millisecond back, so a new figure in the same millisecond still counts as after it
   db.prepare('update develop_tasks set compact_at = ?, context_at = min(coalesce(context_at, ?), ?) where id = ?').run(now, now - 1, now - 1, taskId)
 }
+
+// Idle compact (plan §16, D30), what Claude Code's own `idleCompaction` does in a live session: the hub's sessions end
+// with each turn, so the hub does it. The prompt cache lives an hour from the last request (hub sessions: the 1-hour kind,
+// probe 2026-11-18); compacted while it is warm, the next message starts small instead of re-sending a large context at
+// full price. Past LAPSED the cache is likely gone and compacting would pay full price for nothing: skipped.
+export const IDLE_COMPACT_MS = 55 * 60_000, IDLE_LAPSED_MS = 58 * 60_000, IDLE_COMPACT_TOKENS = 100_000
+/** Tasks to compact now: waiting for the owner, a context of IDLE_COMPACT_TOKENS or more not compacted since, nothing open,
+ *  and the turn that ended last ended IDLE_COMPACT_MS to IDLE_LAPSED_MS ago and was not an idle compact (once per idle,
+ *  and a failed one is not retried until the owner has had a turn). */
+export const idleCompacts = (db: DatabaseSync, now = Date.now()) => (db.prepare(`select t.id from develop_tasks t
+    join develop_turns l on l.id = (select id from develop_turns where task_id = t.id order by ended_at desc, id desc limit 1)
+  where t.status in ('awaiting', 'review') and l.auto = 0 and l.ended_at between ? and ? and t.context_used >= ?
+    and (t.compact_at is null or t.compact_at <= t.context_at)
+    and not exists (select 1 from develop_turns o where o.task_id = t.id and o.status in ('queued', 'running', 'cancel'))`)
+  .all(now - IDLE_LAPSED_MS, now - IDLE_COMPACT_MS, IDLE_COMPACT_TOKENS) as { id: number }[]).map(r => r.id)
+/** Queue the hub's own /compact; not if a turn opened meanwhile (the owner replied): one statement, so no two open turns. */
+export const queueIdleCompact = (db: DatabaseSync, taskId: number, now = Date.now()) => db.prepare(`insert into develop_turns
+  (task_id, kind, prompt, created_at, auto) select ?, 'discuss', '/compact', ?, 1
+  where not exists (select 1 from develop_turns where task_id = ? and status in ('queued', 'running', 'cancel'))`).run(taskId, now, taskId).changes > 0
 
 /** The commands and skills claude offers in a repo (its own .claude/ may add some), as its last process listed them. */
 export function saveCommands(db: DatabaseSync, repo: string, list: { name: string; description: string; hint: string }[], now = Date.now()) {

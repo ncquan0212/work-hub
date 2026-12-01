@@ -4,9 +4,11 @@
 // Restarting the hub never kills a turn.
 //   node src/runner/main.ts            run forever
 //   node src/runner/main.ts once       start what is queued, wait for it, exit (manual check)
-import { ENABLED, REPOS, WORKTREES } from '../config.ts'
+import { ADB_DEVICES, APPS, ENABLED, REPOS, WORKTREES } from '../config.ts'
 import { openDb } from '../core/db.ts'
 import { log } from '../core/log.ts'
+import { Builds } from '../modules/build/run.ts'
+import { adbPath } from '../modules/build/store.ts'
 import { ai } from '../modules/develop/prompts.ts'
 import { initStore } from '../modules/develop/store.ts'
 import { BEAT_MS, beatRunner, claimRunner, releaseRunner, Runner } from './runner.ts'
@@ -25,6 +27,9 @@ setInterval(() => { try { beatRunner(db) } catch (e) { log('warn', 'runner beat 
 
 const runner = new Runner({ db, repos: REPOS, bin, worktrees: WORKTREES })
 
+// the build module's jobs (plan §18): one at a time, next to the turns
+const builds = ENABLED.has('build') ? new Builds({ db, apps: APPS, devices: ADB_DEVICES, adb: adbPath() }) : null
+
 if (process.argv[2] === 'once') {
   await Promise.all(runner.tick())
   releaseRunner(db)
@@ -34,6 +39,7 @@ if (process.argv[2] === 'once') {
   const loop = () => {
     try { for (const p of runner.tick()) p.catch(e => log('warn', 'turn failed', { err: (e as Error).message })) }
     catch (e) { log('warn', 'runner tick failed', { err: (e as Error).message }) }
+    try { builds?.tick() } catch (e) { log('warn', 'build tick failed', { err: (e as Error).message }) }
   }
   setInterval(loop, 3000)
   loop()

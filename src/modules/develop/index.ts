@@ -4,10 +4,12 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { REPOS } from '../../config.ts'
+import { APPS, ENABLED, REPOS } from '../../config.ts'
 import { ago, board, boardHead, cut, empty, esc, num, pill, section, TZ } from '../../core/html.ts'
 import { md } from '../../core/md.ts'
 import type { Alert, Module, Req, Res, Upload, View, Waiting } from '../../core/types.ts'
+import { buildForm } from '../build/index.ts'
+import { usageLine } from '../usage.ts'
 import { ai, chromeOn, firstDiscussPrompt, modeLabel, modelChoice, modelName, parseMode, replyPrompt, taskMessage } from './prompts.ts'
 import { activity, addMessage, commandsFor, compactedSince, CONTEXT_WARN, contextShare, createTask, getFile, getTask, HAS_SIPS, kTokens, initStore, listTasks, MAX_IMAGES, messages, openTurn, queueTurn, requestCancel, saveImages, setMode, setStatus, storable, takesReply, resolvedModels, composeState, type ComposeState,
   STATUS_LABEL, taskFiles, turns, type DevFile, type Message, type RunMode, type Task, type TaskStatus, type Turn } from './store.ts'
@@ -219,11 +221,15 @@ function parts(v: View, t: Task) {
     ? `<button type="submit" name="to" value="awaiting" class="ghost"${dis}>Mở lại</button>`
     : `<button type="submit" name="to" value="done" class="ghost"${dis}>Đánh dấu xong</button><button type="submit" name="to" value="cancelled" class="ghost"${dis}>Huỷ task</button>`}</div>
     ${open ? '<p class="develop-hint">Dừng lượt đang chạy trước khi đổi trạng thái.</p>' : ''}</form>`
+  // after an approved turn: build what it changed and install it (plan §18); the build page holds the device and the log
+  const app = ENABLED.has('build') && (t.status === 'review' || t.status === 'done') && !open ? APPS.find(a => a.key === t.repo && a.repo && a.gradle) : undefined
+  const buildRow = app ? `<div class="develop-build">${buildForm(v, app, t.id)}</div>` : ''
   const sum = section('Trạng thái', `<div class="develop-sum-top">${pill(TONE[t.status], STATUS_LABEL[t.status])}<span class="develop-hint">cập nhật ${esc(ago(t.updated_at, v.now))}</span></div>
     <div class="develop-figs"><div><span class="label">Chi phí</span><span class="big">${usd(t.cost_usd)}</span></div><div><span class="label">Lượt Claude</span><span class="big">${ts.length}</span></div></div>
     ${contextBlock(v, t, open)}
+    ${usageLine(v.slot('usage'), v.now)}
     <dl class="kv"><div><dt>Repo</dt><dd>${esc(repoName(t.repo))}</dd></div><div><dt>Chế độ</dt><dd>${esc(modeLabel(t, resolvedModels(v.db)))}</dd></div>${lastModel ? `<div><dt>Model lượt gần nhất</dt><dd title="${esc(lastModel)}">${esc(modelName(lastModel))}</dd></div>` : ''}${t.jira_key ? `<div><dt>Jira</dt><dd><span class="tag">${esc(t.jira_key)}</span></dd></div>` : ''}
-    <div><dt>Tạo</dt><dd>${esc(ago(t.created_at, v.now))}</dd></div></dl>${wt}${close}`, '', 'status', { cls: 'develop-sum' })
+    <div><dt>Tạo</dt><dd>${esc(ago(t.created_at, v.now))}</dd></div></dl>${buildRow}${wt}${close}`, '', 'status', { cls: 'develop-sum' })
 
   const done = st.filter(s => s.done).length
   const stepsPanel = st.length ? section('Các bước', `${progress(st)}<ul class="develop-checks">${st.map(s => `<li${s.done ? ' class="develop-check-done"' : ''}><span class="develop-box" role="img" aria-label="${s.done ? 'Xong' : 'Chưa xong'}"></span><span>${esc(s.text)}</span></li>`).join('')}</ul>`,
@@ -522,6 +528,7 @@ const CSS = String.raw`
 .develop-figs > div { display: grid; gap: var(--space-3xs); min-width: 0 }
 .develop-figs > div + div { border-left: 1px solid var(--rule); padding-left: var(--space-md) }
 .develop-sum .kv { margin: 0 }
+.develop-build { margin-top: var(--space-sm) }
 .develop-wt { display: grid; gap: var(--space-sm); padding-top: var(--space-sm); border-top: 1px solid var(--rule); min-width: 0 }
 .develop-wt > div { display: grid; gap: var(--space-2xs); min-width: 0; justify-items: start }
 .develop-cmd { display: block; justify-self: stretch; font-size: var(--text-xs); line-height: 1.5; padding: var(--space-xs) var(--space-sm); border-radius: var(--radius-inner);
@@ -532,6 +539,7 @@ const CSS = String.raw`
 .develop-ctx-n { font-variant-numeric: tabular-nums; font-weight: 600 }
 .develop-ctx-form { margin-left: auto }
 .develop-ctx .develop-hint { margin: 0 }
+.develop-sum .usage-line { padding-top: var(--space-sm); border-top: 1px solid var(--rule) } /* the account's usage under the context, plan §15 */
 .develop-bar-warn { color: var(--warn) }
 .develop-bar-warn::-webkit-progress-value { background: var(--warn) }
 .develop-bar-warn::-moz-progress-bar { background: var(--warn) }
@@ -552,7 +560,7 @@ export const develop: Module = {
   init: initStore,
 
   panel(_s, v) {
-    return boardHead('Bảng task', 'Bạn giao, Claude trao đổi, bạn duyệt thì Claude làm.', '<a class="btn" href="/develop/new">+ Task mới</a>') + lanes(v)
+    return boardHead('Bảng task', 'Bạn giao, Claude trao đổi, bạn duyệt thì Claude làm.', `${ENABLED.has('build') ? '<a class="btn ghost" href="/develop/build">Build và cài</a> ' : ''}<a class="btn" href="/develop/new">+ Task mới</a>`) + usageLine(v.slot('usage'), v.now) + lanes(v)
   },
 
   waiting(_s, v): Waiting[] {

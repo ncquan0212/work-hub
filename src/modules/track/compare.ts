@@ -5,7 +5,8 @@ import { twoProp } from '../../lib/stats.ts'
 /** cohort day → rd → key → value, for one group. */
 export type GroupFacts = Map<string, Map<number, Map<string, number>>>
 
-export type CmpDef = { id: string; label: string; num: string; den: string; kind: 'prop' | 'mean'; unit: 'pct' | 'num' | 'usd3'; apps?: string[]; rd?: number }
+// pulled: count an install day only where the num fact was stored (even as 0), for an event the D0 query asked for later
+export type CmpDef = { id: string; label: string; num: string; den: string; kind: 'prop' | 'mean'; unit: 'pct' | 'num' | 'usd3'; apps?: string[]; rd?: number; pulled?: boolean }
 
 // D0 metrics follow the owner's insight 75521 (Idol Vesion Insight): rates per new user on install day,
 // video/audio/chat rates per user who finished onboarding.
@@ -20,7 +21,8 @@ export const CMP: CmpDef[] = [
   { id: 'audio', label: 'AudioUserRate (D0)', num: 'prank_call_start.audio.users', den: 'complete_onboard.users', kind: 'prop', unit: 'pct', apps: ['idol'] },
   { id: 'chat', label: 'ChatUserRate (D0)', num: 'chat_open.users', den: 'complete_onboard.users', kind: 'prop', unit: 'pct', apps: ['idol'] },
   { id: 'play', label: 'Chơi game (D0)', num: 'enter_game_play.users', den: 'first_open.users', kind: 'prop', unit: 'pct', apps: ['brain'] },
-  { id: 'connect', label: 'Kết nối TV (D0)', num: 'remote_tv_connected.users', den: 'first_open.users', kind: 'prop', unit: 'pct', apps: ['xremote', 'xcast'] },
+  { id: 'connect', label: 'Kết nối TV (D0)', num: 'remote_tv_connected.users', den: 'first_open.users', kind: 'prop', unit: 'pct', apps: ['xremote'] },
+  { id: 'connect_cast', label: 'Kết nối cast (D0)', num: 'cast_connected.users', den: 'first_open.users', kind: 'prop', unit: 'pct', apps: ['xcast'], pulled: true },
   { id: 'cast', label: 'Cast (D0)', num: 'cast_started.users', den: 'first_open.users', kind: 'prop', unit: 'pct', apps: ['xremote', 'xcast'] },
   // retention per group is NOT valid with grouped queries: both app_version and experiment_group are the
   // value at event time (users update; experiment_group follows the current RC value: Idol users installed on
@@ -44,7 +46,7 @@ export function totals(g: GroupFacts | undefined, d: CmpDef, from: string, to: s
       if (due > lastDay || (ran && !ran.has(due))) continue
     }
     const dn = byRd.get(0)?.get(d.den) ?? 0
-    if (!dn) continue
+    if (!dn || (d.pulled && !byRd.get(rd)?.has(d.num))) continue
     const nm = byRd.get(rd)?.get(d.num) ?? 0
     num += nm; den += dn; days++
     perDay.push({ day, v: nm / dn })

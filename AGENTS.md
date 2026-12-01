@@ -28,8 +28,11 @@ Chữ trên trang bằng tiếng Việt; code, lệnh, tên file bằng tiếng 
    - Chỗ ghi duy nhất: SQLite của hub, ảnh người dùng gửi kèm tin Develop (`data/develop-files/`), và sau khi người
      dùng duyệt một task Develop, working tree chính của các repo trong config (task ưu tiên repo của nó; D15, D26)
      hoặc worktree riêng khi task chọn.
-   - Ngoại lệ duy nhất: module `segsync` thêm campaign ID vào một segment của `user_segments` rồi publish bằng `rc.py`
-     (D27). Chỉ thêm, không xoá, không đụng tham số khác.
+   - Hai ngoại lệ:
+     - module `segsync` thêm campaign ID vào một segment của `user_segments` rồi publish bằng `rc.py` (D27). Chỉ thêm, không
+       xoá, không đụng tham số khác;
+     - module `build` (D32), khi người dùng bấm "Build và cài": Gradle ghi vào thư mục `build/` của repo, rồi adb cài APK
+       lên máy trong `adbDevices`.
    - Luật này ràng buộc code của hub. Task Develop chạy full quyền (D14): auto mode, mọi MCP, không trần chi phí. Chỉ
      luật deny trong adapter AI (`src/lib/claude.ts`) và, khi bật Chrome, hook `src/runner/chrome-guard.ts` (chỉ
      trình duyệt trong `chromeBrowsers`) giữ chúng lại.

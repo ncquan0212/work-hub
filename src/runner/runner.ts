@@ -11,7 +11,7 @@ import { cut } from '../core/html.ts'
 import { log } from '../core/log.ts'
 import { notify, type Note } from '../lib/notify.ts'
 import { ai, executeNote, executePrompt, SYSTEM_RULES, taskPreamble, TURN_MAX_MS, TURN_TIMEOUT_MS, turnRules } from '../modules/develop/prompts.ts'
-import { addMessage, getFile, getTask, kTokens, noteCompact, noteModel, saveCommands, saveContext, saveWindow, setStatus, type Task, type Turn } from '../modules/develop/store.ts'
+import { addMessage, getFile, getTask, idleCompacts, kTokens, noteCompact, noteModel, queueIdleCompact, saveCommands, saveContext, saveWindow, setStatus, type Task, type Turn } from '../modules/develop/store.ts'
 
 const run = promisify(execFile)
 /** The paths under `dir` (as given, or through its real path: /tmp is /private/tmp on macOS). */
@@ -228,7 +228,7 @@ export class Runner {
         else if (e.kind === 'commands') saveCommands(db, task.repo, e.list)
         else if (e.kind === 'compact') {
           compacted = !e.auto; spoke = true; noteCompact(db, task.id)
-          addMessage(db, task.id, 'system', `${e.auto ? 'Claude tự compact vì context gần đầy' : 'Đã compact'}${e.before ? `: trước đó context có ${kTokens(e.before)} token` : ''}. Số mới hiện khi Claude trả lời tiếp.`)
+          addMessage(db, task.id, 'system', `${e.auto ? 'Claude tự compact vì context gần đầy' : turn.auto ? 'Hub tự compact sau 55 phút không dùng, trước khi cache hết hạn' : 'Đã compact'}${e.before ? `: trước đó context có ${kTokens(e.before)} token` : ''}. Số mới hiện khi Claude trả lời tiếp.`)
           act.run(task.id, turn.id, Date.now(), 'Compact xong')
         }
         else if (e.kind === 'text' || e.kind === 'tool') {
@@ -292,6 +292,9 @@ export class Runner {
     if (turn.kind === 'execute') addMessage(db, task.id, 'system', task.isolated
       ? `Thay đổi trong worktree:\n${await this.diffSummary(cwd!)}`
       : await this.changes(task.repo, cwd!, [...edited]))
+    // the hub's own idle compact that nobody joined: the task stays where the owner left it (Review stays Review), and its
+    // line in the thread is all that is said, success or not: the owner asked for nothing
+    if (turn.auto && !merged.length) return log('info', 'idle compact ended', { task: task.id, turn: turn.id, ok, code, cost })
     setStatus(db, task.id, ok && turn.kind === 'execute' ? 'review' : 'awaiting')
     // the task now waits for the owner. Stopped by the owner: nothing to say. Ended right on the job report: already said
     const end = `turn:${turn.id}:end`
@@ -308,6 +311,8 @@ export class Runner {
     this.recover()
     for (const t of db.prepare(`select * from develop_turns where status = 'cancel'`).all() as Turn[]) this.running.get(t.id)?.kill('SIGTERM')
     for (const absorb of this.absorbers.values()) absorb()
+    // also near a usage limit (owner 2026-11-23, D30): a compact on a warm cache costs far less than resending the context
+    for (const id of idleCompacts(db)) queueIdleCompact(db, id)
     const queued = db.prepare(`select * from develop_turns q where status = 'queued'
       and not exists (select 1 from develop_turns r where r.task_id = q.task_id and r.status in ('running', 'cancel'))
       and q.id = (select min(id) from develop_turns s where s.task_id = q.task_id and s.status = 'queued') order by id`).all() as Turn[]
@@ -315,7 +320,7 @@ export class Runner {
       // claim it now, before any await and atomically, so neither the next tick nor another runner picks it again
       if (db.prepare(`update develop_turns set status = 'running', started_at = ? where id = ? and status = 'queued'`).run(Date.now(), t.id).changes === 0) return []
       // set where every turn starts: a reply that missed the last session must not run under "Chờ bạn" (review 2026-11-09)
-      setStatus(db, t.task_id, t.kind === 'execute' ? 'working' : 'discussing')
+      if (!t.auto) setStatus(db, t.task_id, t.kind === 'execute' ? 'working' : 'discussing')
       this.active.add(t.id)
       return [this.start(t).finally(() => this.active.delete(t.id))]
     })

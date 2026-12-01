@@ -5,7 +5,7 @@ import { openDb } from '../src/core/db.ts'
 import { bridgeFetch, initBridge, loggedOut, markSeen } from '../src/lib/bridge.ts'
 import { serveBridge } from '../src/modules/bridge/index.ts'
 import { APPS } from '../src/config.ts'
-import { appPaths, badBehavior, detailPct, moneyAfter, pctAfter, playAccounts } from '../src/modules/consoles.ts'
+import { appPaths, badBehavior, detailPct, moneyAfter, pctAfter, playAccounts, playRating } from '../src/modules/consoles.ts'
 import { APP_SUBJECTS, parseFeed } from '../src/modules/gmail.ts'
 
 test('bridge: a queued fetch reaches the "extension" and its result comes back; strangers are refused', async () => {
@@ -124,3 +124,16 @@ test('Play metric detail page, as read on 2026-11-11: the rate after "Lần cậ
   assert.equal(pctAfter(page('0,16%'), CRASH), null) // why the overview's reader missed it
 })
 
+
+test('Play Ratings page, as read on 2026-11-19: the default rating is the number before its label, not the 28-day one after', () => {
+  const page = (v: string) => `Nhóm ứng dụng ngang hàng: Nhóm ứng dụng ngang hàng tùy chỉnh\narrow_drop_down\n${v}\nstar\nĐiểm đánh giá mặc định trên Google Play\n4.565\nstar\nĐiểm xếp hạng trung bình (28 ngày qua)\n24.950\nNgười dùng\nhelp\n4.429\nstar\nĐiểm xếp hạng trung bình hôm qua`
+  assert.equal(playRating(page('4.644')), 4.644) // XRemote
+  assert.equal(playRating(page('4,73')), 4.73)
+  assert.equal(playRating(page('5')), 5)
+  assert.equal(playRating(page('-')), null) // no rating yet: never the 28-day average
+  assert.equal(playRating(page('24.950')), null) // a count, not a rating
+  assert.equal(playRating(page('5.200')), null)
+  assert.equal(playRating(page('4.644').replace('star\nĐiểm đánh giá', 'Điểm đánh giá')), null) // layout changed: no guess
+  assert.equal(playRating('4.644\nstar\nDefault Google Play rating'), 4.644)
+  assert.equal(playRating('Điểm xếp hạng trung bình (28 ngày qua)'), null)
+})

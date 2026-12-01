@@ -9,7 +9,7 @@ export type Dim = 'ver' | 'exp'
 const FIELD: Record<Dim, string> = { ver: 'app_version', exp: 'experiment_group' }
 
 export const D0_EVENTS = ['first_open', 'complete_onboard', 'ad_revenue', 'iap_purchase_show', 'iap_purchase_success',
-  'prank_call_start', 'chat_open', 'enter_game_play', 'remote_tv_connected', 'cast_started', 'cast_played']
+  'prank_call_start', 'chat_open', 'enter_game_play', 'remote_tv_connected', 'cast_connected', 'cast_started', 'cast_played']
 export const RET_DAYS = [0, 1, 3, 7]
 
 const list = (xs: string[]) => xs.map(x => `'${x}'`).join(', ')
@@ -37,7 +37,7 @@ const n = (v: unknown) => Number(v ?? 0) || 0
 export const coveredDays = (rows: Row[], now: number) => [...completeDays(rows, now)]
 
 export function toTFacts(dim: Dim, kind: 'd0' | 'ret' | 'mode', rows: Row[], now: number): TFact[] {
-  const keep = completeDays(rows, now), f = FIELD[dim], out: TFact[] = []
+  const keep = completeDays(rows, now), f = FIELD[dim], out: TFact[] = [], filled = new Set<string>()
   for (const r of rows) {
     const day = bucketDay(r.time), app = appKey.get(String(r.app_id)), val = String(r[f] ?? '')
     if (!app || !keep.has(day) || !val) continue
@@ -45,6 +45,9 @@ export function toTFacts(dim: Dim, kind: 'd0' | 'ret' | 'mode', rows: Row[], now
     if (!Number.isInteger(rd)) continue
     const push = (key: string, value: number) => out.push({ app, cohort: addDays(day, -rd), dim, val, rd, key, value })
     if (kind === 'd0') {
+      // a group's first row gives every D0 event a 0 (its own rows overwrite them), so a missing fact means "not pulled":
+      // an event added to D0_EVENTS later has none on install days pulled before (a CmpDef with `pulled` skips those days)
+      if (!filled.has(`${app} ${day} ${val}`)) { filled.add(`${app} ${day} ${val}`); for (const e of D0_EVENTS) { push(`${e}.users`, 0); push(`${e}.n`, 0) } }
       const e = String(r.event_name)
       push(`${e}.users`, n(r.users)); push(`${e}.n`, n(r.events))
       if (e === 'ad_revenue') push('ad_revenue.rev', n(r.rev))

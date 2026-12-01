@@ -12,9 +12,9 @@ A/B test, tình trạng repo và phản hồi của user.
 |---|---|---|
 | Hôm nay | `/` | Việc cần để ý (gom từ mọi trang), việc đang chờ bạn, số chính hôm qua của từng app |
 | Develop | `/develop` | Bảng task giữa bạn và AI: tạo task, trao đổi, bấm duyệt thì AI sửa repo. Issue Jira giao cho bạn |
-| Report | `/report` | Số hằng ngày theo app (Databuckets, Crashlytics): biểu đồ, MA7/MA28, cờ bất thường |
+| Report | `/report` | Số hằng ngày theo app (Databuckets, Crashlytics): biểu đồ, MA7/MA28, cờ bất thường. Điểm KPI theo bộ chỉ số công ty (3 thang IAA, Hybrid, IAP), chi tiết từng chỉ số ở `/report/kpi/<app>` |
 | Theo dõi | `/track` | So 2 version, A/B test theo nhóm user cài mới, kiểm SRM, kết luận |
-| Vận hành | `/ops` | Phiên AI đang chạy, git các repo, crash 24 giờ, Remote Config, Play Console, AdMob, thông báo |
+| Vận hành | `/ops` | Usage của tài khoản Claude, phiên AI đang chạy, git các repo, crash 24 giờ, Remote Config, Play Console, AdMob, thông báo |
 | Phản hồi | `/feedback` | Mail phản hồi của user, trang Play công khai của từng app |
 
 Trang nào chưa được cấu hình (chưa có app, chưa đăng nhập nguồn) thì hiện "chưa cấu hình", không báo lỗi.

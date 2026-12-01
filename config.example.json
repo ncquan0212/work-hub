@@ -5,6 +5,7 @@
     "repos",
     "notify",
     "report",
+    "kpi",
     "track",
     "crash",
     "rc",
@@ -20,7 +21,10 @@
       "repo": "my-app",
       "gradle": "app/build.gradle.kts",
       "appId": "1:000000000000:android:0000000000000000",
-      "rcKey": "myapp-rc-access.json"
+      "rcKey": "myapp-rc-access.json",
+      "kpiType": "IAA",
+      "kpiFeatureEvent": ["main_feature_done", "second_feature_done"],
+      "kpiHomeEvent": "enter_screen_home"
     }
   ],
   "repos": [
@@ -39,5 +43,6 @@
   "databucketsDataset": "",
   "jiraHost": "",
   "chromeDomains": {},
+  "adbDevices": {},
   "ai": "claude"
 }

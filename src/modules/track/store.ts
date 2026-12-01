@@ -62,6 +62,8 @@ export function initStore(db: DatabaseSync) {
   // first start of bản 2: today's 08:30 D0 pull already ran under bản 1; Play pages open in the owner's Chrome only from
   // the next 08:30, not at whatever hour the hub restarts
   for (const part of ['d0', 'play']) db.prepare(`insert or ignore into track_state (part, at, ok) values (?, ?, 1)`).run(part, Date.now())
+  // D28: XCast's runs no longer pull remote_tv_connected, so an undecided XCast run on 'connect' moves to the cast rate
+  db.exec(`update track_runs set metric = 'connect_cast' where app = 'xcast' and metric = 'connect' and decided_at is null`)
 }
 
 // ───────────── reads ─────────────
@@ -246,7 +248,9 @@ export async function askAll(qs: Pick<RunQuery, 'eql' | 'ran' | 'cols'>[], signa
   const question = [
     'READ-ONLY: do not create, save, schedule, send or modify any report, dashboard, insight, alert or email.',
     `Execute each of the ${qs.length} EQL queries below exactly as written, once each, in order. No exploration, no follow-up queries, no chart, no rewriting.`,
-    'Translate it faithfully into your query model: keep every clause (bucket 1 day, since N days ago, retention_day, every filter value); do not drop or add anything.',
+    // the example clauses once read as a list to add: on 2026-11-18 the agent put `bucket 1 day` into segsync's query,
+    // which has none (17/11, same prompt, ran as written). So: only the clauses written, and say what not to add.
+    'Translate it faithfully into your query model: keep exactly the clauses written (since, bucket, retention_day, every filter value) and add none: a query with no bucket clause must run with no bucket.',
     // 2026-11-09: the agent once moved a stage-1 `time from '… 02:02:05'` to the day before at 00:00 (the hub refused it)
     'Keep every absolute time range exactly as written, to the second, in every stage: do not round it to whole days or widen it.',
     'Reply with the Query results block only.',
@@ -380,9 +384,14 @@ export async function daily(db: DatabaseSync, now: number, signal: AbortSignal, 
   setState(db, 'd0', now) // the attempt, before the call
   const dim: Dim = 'ver'
   try {
-    const qs = queries(dim, 3), res = await run(qs.map(q => ({ eql: q.eql, cols: q.cols })), signal)
-    saveTFacts(db, res.flatMap((r, i) => toTFacts(dim, qs[i].kind, r.rows, now)))
+    // `each` (as kpi, D31): a query the agent changed costs only its own numbers (20/11 it dropped `bucket` from Idol's mode)
+    const qs = queries(dim, 3), res = await run(qs.map(q => ({ eql: q.eql, cols: q.cols })), signal, undefined, true)
+    // Idol's video/audio rates divide mode facts by its D0 facts: without the mode query they would read as 0
+    const noMode = qs.some((q, i) => q.kind === 'mode' && res[i].error)
+    saveTFacts(db, res.flatMap((r, i) => toTFacts(dim, qs[i].kind, r.rows, now).filter(f => !(noMode && qs[i].kind === 'd0' && f.app === 'idol'))))
     saveRan(db, dim, coveredDays(res[1].rows, now)) // the retention query decides which days count as pulled
+    const bad = res.flatMap(r => r.error ? [r.error] : [])
+    if (bad.length) throw new Error(bad.join(' · ')) // saved what came; the part still shows the failure
   } catch (e) { if (signal.aborted) throw e; const msg = `version: ${(e as Error).message}`; if (!unsetOk(db, e)) errors.push(msg); setState(db, 'd0', now, msg) }
 }
 

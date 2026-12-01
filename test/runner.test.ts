@@ -14,6 +14,7 @@ import { develop, steps } from '../src/modules/develop/index.ts'
 import { projectDir, rulePath } from '../src/lib/claude.ts'
 import { ai, parseMode, SYSTEM_RULES } from '../src/modules/develop/prompts.ts'
 import { addMessage, commandsFor, composeState, contextShare, createTask, saveCommands, saveContext, getTask, initStore, messages, openTurn, queueTurn, requestCancel, turns, type RunMode, type Task, type Turn } from '../src/modules/develop/store.ts'
+import { initNotify } from '../src/lib/notify.ts'
 import { guard, markerFile } from '../src/runner/chrome-guard.ts'
 import { Runner } from '../src/runner/runner.ts'
 
@@ -318,9 +319,13 @@ test('deny rules: a discussion edits no repo and no worktree; an execution any r
 test('run mode: flags for model, thinking and ultracode; none by default', () => {
   const discussArgs = (t: Task) => ai.turnArgs(t, 'discuss', SYSTEM_RULES)
   const flags = (m: Partial<RunMode>) => discussArgs({ session_started: 0, session_id: 's', model: null, effort: null, ultracode: 0, chrome: 0, isolated: 0, ...m } as Task).join(' ')
-  assert.doesNotMatch(flags({}), /--model|--effort|--settings|--chrome/)
+  // default and Opus tasks: subagents on Sonnet (D33), told in the system prompt; cheaper models inherit
+  const sonnet = '--settings {"env":{"CLAUDE_CODE_SUBAGENT_MODEL":"sonnet"}} --append-system-prompt '
+  assert.doesNotMatch(flags({}), /--model|--effort|--chrome/)
+  assert.ok(flags({}).includes(sonnet) && flags({ model: 'opus' }).includes(sonnet) && /mặc định chạy Sonnet/.test(flags({})))
+  for (const model of ['sonnet', 'claude-haiku-5-5', 'fable']) assert.doesNotMatch(flags({ model }), /--settings|mặc định chạy Sonnet/)
   assert.match(flags({ model: 'sonnet', effort: 'max' }), /--model sonnet --effort max --append-system-prompt /)
-  assert.match(flags({ ultracode: 1 }), /--setting-sources user,project,local --settings \{"ultracode":true,"workflowSizeGuideline":"small"\} --append-system-prompt /)
+  assert.match(flags({ ultracode: 1 }), /--setting-sources user,project,local --settings \{"ultracode":true,"workflowSizeGuideline":"small","env":\{"CLAUDE_CODE_SUBAGENT_MODEL":"sonnet"\}\} --append-system-prompt /)
   // the browsers the config allows (test/fixtures/config.json), in the system prompt with the config's note
   const [b1, b2] = CHROME_BROWSERS.map(b => b.id)
   assert.match(flags({ chrome: 1 }), new RegExp(`--settings \\{"hooks":\\{"PreToolUse":\\[\\{"matcher":"mcp__claude-in-chrome__\\.\\*"[^]*chrome-guard\\.ts[^]*--chrome --append-system-prompt [^]*${b1}[^]*${b2}[^]* --disallowedTools`))
@@ -529,6 +534,38 @@ test('runner: commands and skills as they are, the context and its size, /contex
     await Promise.all(runner.tick())
     assert.equal(claudeSaid(id).at(-1), 'execute chạy /simplify')
     assert.ok(contextShare(getTask(db, id)!), 'a new answer brings the share back')
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('runner: idle compact (plan §16): 55 minutes after the last turn, a large context, once, quietly; not too soon, too late, small or closed', { skip: process.platform === 'win32' && 'the fake claude is a shebang script, which spawn cannot run on Windows' }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'hub-idle-'))
+  try {
+    const repo = join(dir, 'repo'); execFileSync('git', ['init', '-q', repo])
+    const claude = join(dir, 'claude'); writeFileSync(claude, FAKE_COMMANDS); chmodSync(claude, 0o755)
+    const db = openDb(':memory:'); initStore(db); initNotify(db)
+    const runner = new Runner({ db, repos: [{ key: 't', name: 'Test', repo }], bin: claude, worktrees: join(dir, 'wt'), turnTimeoutMs: 3000 })
+    const now = Date.now(), min = 60_000
+    // a task whose last turn ended `ago` back, with `used` tokens in its context then
+    const task = (ago: number, used = 150_000, status = 'awaiting') => {
+      const id = createTask(db, { title: 'x', body: '', repo: 't' })
+      db.prepare(`insert into develop_turns (task_id, kind, prompt, status, created_at, ended_at) values (?, 'discuss', 'hỏi', 'done', ?, ?)`).run(id, now - ago, now - ago)
+      db.prepare('update develop_tasks set status = ?, session_started = 1, context_used = ?, context_at = ? where id = ?').run(status, used, now - ago - 1000, id)
+      return id
+    }
+    const idle = task(56 * min), review = task(57 * min, 150_000, 'review')
+    const others = { soon: task(30 * min), lapsed: task(2 * 60 * min), small: task(56 * min, 50_000), done: task(56 * min, 150_000, 'done') }
+    await Promise.all(runner.tick())
+    for (const id of [idle, review]) {
+      assert.deepEqual(turns(db, id).map(t => [t.prompt, t.auto, t.status]), [['hỏi', 0, 'done'], ['/compact', 1, 'done']])
+      assert.match(messages(db, id).at(-1)!.text, /^Hub tự compact sau 55 phút không dùng, trước khi cache hết hạn: trước đó context có 150k token/)
+      assert.ok(getTask(db, id)!.compact_at)
+    }
+    assert.equal(getTask(db, idle)!.status, 'awaiting'); assert.equal(getTask(db, review)!.status, 'review', 'the task stays where the owner left it')
+    assert.equal((db.prepare('select count(*) n from notify_items').get() as { n: number }).n, 0, 'no notification: the owner asked for nothing')
+    for (const [why, id] of Object.entries(others)) assert.equal(turns(db, id).length, 1, why)
+    // once per idle: the compact is now the last turn, and the context counts as compacted
+    db.prepare('update develop_turns set ended_at = ? where auto = 1').run(now - 56 * min)
+    assert.deepEqual(runner.tick(), [])
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 

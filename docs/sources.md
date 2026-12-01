@@ -9,12 +9,13 @@ Trang này ghi từng nguồn dùng gì, giới hạn và chỗ dễ sai đã g�
 |---|---|---|---|
 | git | `repos`, `develop` | File trên máy | Cao |
 | Transcript Claude Code | `agents` | `~/.claude/projects/` | Cao, chỉ khi dùng Claude Code |
+| Usage tài khoản Claude | `usage` | Phiên đăng nhập của `claude`: hub chạy `claude -p /usage` rồi đọc `cachedUsageUtilization` trong `~/.claude.json`, không cầm token (D29) | Cao. Trường nội bộ, CLI bản sau có thể đổi tên |
 | Remote Config | `rc`, mốc của `report`, gợi ý của `track` | File key service account trong `rcKeyDir` | Cao |
 | Crashlytics | `crash`, `report`, `track` | Đăng nhập firebase-tools của bạn | Trung bình: API v1alpha không công khai |
-| Databuckets | `report`, `track` | Token tĩnh của MCP: `~/.claude.json` hoặc `DATABUCKETS_URL`/`DATABUCKETS_TOKEN` trong `.env` | Cao về dữ liệu, trung bình về vận hành |
+| Databuckets | `report`, `kpi`, `track` | Token tĩnh của MCP: `~/.claude.json` hoặc `DATABUCKETS_URL`/`DATABUCKETS_TOKEN` trong `.env` | Cao về dữ liệu, trung bình về vận hành |
 | Trang Play công khai | `listing` | Không cần | Cao |
 | Jira Server | `jira` | `JIRA_PAT` trong `.env`, hoặc phiên Chrome qua extension | Cao |
-| Play Console | `consoles`, rollout của `track` | Phiên Chrome, profile `falcon`, qua extension | Trung bình đến thấp: trang SPA hay đổi |
+| Play Console | `consoles` (vitals, rating cho `kpi`), rollout của `track` | Phiên Chrome, profile `falcon`, qua extension | Trung bình đến thấp: trang SPA hay đổi |
 | AdMob | `consoles` | Phiên Chrome, profile `publisher`, qua extension | Thấp đến trung bình |
 | Gmail | `gmail` | Phiên Chrome, profile `publisher`, qua extension | Trung bình |
 
@@ -44,6 +45,13 @@ Không làm được:
 - Không dùng `event_date` (kiểu dữ liệu khác nhau giữa các app). `max(ts)` bị engine bỏ âm thầm. Query nhóm theo một
   trường thì bỏ các dòng thiếu trường đó.
 - Định nghĩa chỉ số: DAU theo `session_start`, quảng cáo theo `ad_revenue`, retention theo `retention_day` (decisions.md D12).
+  Riêng Điểm KPI (`kpi`, D31) dùng đúng câu EQL của bảng điểm công ty, nên user active là `session_start` hoặc
+  `app_foreground`.
+- Agent không ổn định với câu nhiều bước có khoảng ngày khác nhau (K0 của `kpi`, 19/11): bước theo dõi có lúc được đẩy
+  `to` một ngày, có lúc không; và nó viết lại Lua trong `fx2(...)`. Câu của hub tránh `fx2` và chỉ nhận nhiều dạng ở chỗ
+  khoảng ngày không đổi ai được đếm (D31).
+- Dashboard 9157 "KPI Scorecard (Claude)" của bảng điểm công ty là của người tạo trang: token của owner không mở được
+  (`list_widgets` 19/11: "not found or not accessible"), nên hub chạy lại chính các câu EQL, không gọi `get_widget_data`.
 - Ngày UTC nên không khớp từng ngày với AdMob (múi giờ của tài khoản AdMob).
 
 ## Remote Config
@@ -98,8 +106,12 @@ Luật đọc:
 Từng trang:
 - **Play Console** (profile `falcon`): trang SPA, giao diện hay đổi, có lúc bắt xác minh lại. Trang tổng quan vitals có
   khi thu gọn mục số liệu (không theo app cố định), nên tỷ lệ thiếu được đọc ở trang chi tiết của từng chỉ số.
+  Rating của Điểm KPI đọc ở trang Điểm xếp hạng (`user-feedback/ratings`): "rating mặc định trên Google Play", số trang
+  bảng điểm công ty dùng; rating công khai của `listing` là của khu vực US nên có thể lệch.
 - **AdMob** (profile `publisher`): trang cần khoảng 60 giây mới đủ số. Doanh thu theo ngày đã có từ Databuckets
-  `ad_revenue` (ước tính của SDK); AdMob để đối chiếu và tách theo network.
+  `ad_revenue` (ước tính của SDK); AdMob để đối chiếu và tách theo network. Trong cửa sổ thu nhỏ của extension, các thẻ
+  biểu đồ của AdMob có số nhưng bảng thì không có dòng nào (20/11), nên Native CTR của Điểm KPI đọc ở chú thích biểu đồ
+  CTR của báo cáo `admobNativeReport` (so theo App, tối đa 5 app).
 - **Gmail** (profile `publisher`): feed Atom `mail.google.com/mail/u/N/feed/atom`. Feed chỉ trả mail **chưa đọc** trong
   inbox, 20 mail mới nhất. Mail được gán app theo `feedbackSubject`.
 

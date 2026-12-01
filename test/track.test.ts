@@ -273,6 +273,8 @@ test('pages: run page and board render and escape source text; the form refuses 
   assert.match(f({ weights: '1' }).why, /Tỉ lệ/)
   assert.match(f({ end: '2026-11-07T20:00' }).why, /Kết thúc/)
   assert.match(f({ arms: 'Set1' }).why, /2 đến 6/)
+  assert.match(f({ app: 'xcast', metric: 'connect' }).why, /không có ở app/) // XRemote's remote rate: never pulled for XCast (D28)
+  assert.equal(f({ app: 'xcast', metric: 'connect_cast' }).why, '')
 })
 
 // ───────────── review fixes 2026-11-09 ─────────────
@@ -338,6 +340,22 @@ test('a refresh is stamped before its Databuckets call, the daily pull asks only
   assert.equal(calls.length, 1); assert.match(calls[0][0], /app_version/); assert.doesNotMatch(calls.join(), /experiment_group/)
   await play(db, now, new AbortController().signal, async () => { seen = getState(db, 'play')!.at; return [] })
   assert.equal(seen, now)
+})
+
+test('daily: a query the agent changed costs only its numbers; without the mode query Idol keeps no D0 facts', async () => {
+  const db = openDb(':memory:'), now = T('2026-11-09T15:00:00Z'), errors: string[] = []
+  initStore(db)
+  const d0 = (pkg: string) => ['Sat Nov  7 00:00:00 2026', 'Sun Nov  8 00:00:00 2026'].map(time => ({ time, app_id: pkg, app_version: '1.0', event_name: 'first_open', events: 9, users: 9 }))
+  let asked: unknown
+  await daily(db, now, new AbortController().signal, errors, (async (_qs: unknown, _s: unknown, _t: unknown, each: unknown) => {
+    asked = each
+    return [{ rows: [...d0('com.example.xremote'), ...d0('com.example.idol')] }, { rows: [] }, { rows: [], error: 'Databuckets: agent đã đổi EQL (truy vấn 3)' }]
+  }) as any)
+  assert.equal(asked, true)
+  const apps = db.prepare(`select distinct app from track_facts`).all().map((r: any) => r.app)
+  assert.deepEqual(apps, ['xremote'])
+  assert.match(errors.join(), /đổi EQL \(truy vấn 3\)/)
+  assert.match(getState(db, 'd0')!.error!, /truy vấn 3/)
 })
 
 test('RC precise times survive a save of the form when their minute is unchanged', () => {
@@ -417,4 +435,27 @@ test('pulled_to only after cohort queries, cleared on confirm; "Dùng giờ RC" 
   assert.doesNotMatch(runPage(v, getRun(db, did)!), /rc-times/)
   useRcTimes(db, did)
   assert.deepEqual([getRun(db, did)!.status, getRun(db, did)!.start_at], ['dismissed', T('2026-11-07T13:36:01Z')])
+})
+
+test('XCast connect rate = cast_connected: in its runs\' D0 query; bản 1 skips install days pulled before the event joined', () => {
+  const now = Date.parse('2026-11-08T01:30:00Z'), pkg = 'com.example.xcast'
+  const f = toTFacts('ver', 'd0', [
+    { time: 'Thu Nov  5 00:00:00 2026', app_id: pkg, app_version: '1.0.9', event_name: 'first_open', events: 1, users: 1 }, // partial: dropped
+    { time: 'Fri Nov  6 00:00:00 2026', app_id: pkg, app_version: '1.0.9', event_name: 'first_open', events: 100, users: 100 },
+    { time: 'Fri Nov  6 00:00:00 2026', app_id: pkg, app_version: '1.0.9', event_name: 'cast_connected', events: 30, users: 20 },
+    { time: 'Sat Nov  7 00:00:00 2026', app_id: pkg, app_version: '1.0.9', event_name: 'first_open', events: 50, users: 50 },
+    { time: 'Sun Nov  8 00:00:00 2026', app_id: pkg, app_version: '1.0.9', event_name: 'first_open', events: 9, users: 9 },
+  ], now)
+  const at = (d: string) => Object.fromEntries(f.filter(x => x.cohort === d).map(x => [x.key, x.value]))
+  assert.equal(at('2026-11-06')['cast_connected.users'], 20); assert.equal(at('2026-11-07')['cast_connected.users'], 0)
+  const cast = CMP.find(c => c.id === 'connect_cast')!
+  assert.deepEqual(cast.apps, ['xcast'])
+  // 11-04 was pulled before: its 1000 installs stay out instead of diluting the rate with a false 0
+  const A = g({ '2026-11-04': { 0: { 'first_open.users': 1000 } }, '2026-11-06': { 0: at('2026-11-06') }, '2026-11-07': { 0: at('2026-11-07') } })
+  const c = compare(A, A, cast, '2026-11-01', '2026-11-07', '2026-11-07')
+  assert.deepEqual([c.a.num, c.a.den], [20, 150])
+  const d0 = (app: string) => runQueries({ id: 1, app, kind: 'version', arms: ['1.0.8', '1.0.9'], start_at: Date.parse('2026-11-05T00:00:00Z'), end_at: null }, now, true).find(q => q.kind === 'd0')!.eql
+  assert.match(d0('xcast'), /'cast_connected'/); assert.doesNotMatch(d0('xcast'), /remote_tv_connected/)
+  assert.match(d0('xremote'), /'remote_tv_connected'/)
+  assert.ok(METRICS.some(m => m.id === 'connect_cast' && m.apps?.join() === 'xcast'))
 })

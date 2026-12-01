@@ -23,11 +23,13 @@ module bật theo mặc định ở bảng cuối. Biến `HUB_CONFIG` đổi đ
 | `chromeBrowsers` | Trình duyệt task Develop được điều khiển khi bật Chrome: `[{ "id", "name" }]`, theo thứ tự ưu tiên. Rỗng = ẩn ô Chrome | `[]` | Chỉ cho người dùng Claude Code: `deviceId` từ tool `list_connected_browsers` của Claude in Chrome. Seat Claude dùng chung thấy trình duyệt của mọi người: **chỉ ghi trình duyệt của bạn**. Kết nối lại có thể ra id mới |
 | `chromeNote` | Một dòng cho task: trình duyệt nào đăng nhập gì, ví dụ "Play Console ở trình duyệt đầu" | `""` | Người dùng |
 | `chromeProfiles` | Profile Chrome có extension của hub, theo vai trò: `{ "falcon": "nhãn", "publisher": "nhãn" }`. Nhãn hiện trên trang. Thiếu vai trò nào thì module cần vai trò đó báo "chưa cấu hình" | `{}` | Xem "Vai trò profile" bên dưới |
+| `admobNativeReport` | Link một báo cáo AdMob đã lưu (`https://admob.google.com/v2/reports/…/view`): khoảng ngày "Last 7 days", lọc các app của hub, Format "Native advanced", biểu đồ CTR so theo "App". `consoles` đọc nó lúc 07:05 cho chỉ số Native CTR của Điểm KPI; không có thì Native CTR lấy từ Databuckets | `""` | Tạo trong AdMob bằng profile `publisher`, lưu báo cáo, chép link |
 | `databucketsDataset` | Dataset Databuckets mà Report và Theo dõi đọc | `""` (chưa có thì không gọi Databuckets, Report và Theo dõi báo "chưa cấu hình") | Hỏi người quản lý Databuckets, hoặc lấy tên dataset trong một câu EQL trên Databuckets |
 | `jiraHost` | Địa chỉ Jira Server/DC của công ty, dạng `https://jira.cong-ty.com` | `""` (module `jira` báo "chưa cấu hình") | Thanh địa chỉ khi mở Jira |
 | `chromeDomains` | Domain của tài khoản đăng nhập Chrome → vai trò: `{ "cong-ty.com": "falcon", "publisher.com": "publisher" }`. Ghi vào extension lúc build | `{}` (extension không nhận vai trò nào) | Phần sau `@` của email đăng nhập Chrome ở mỗi profile |
 | `companyDomains` | Domain của chính công ty: mail từ đó không tính là phản hồi của người dùng (Gmail) | Các domain trong `chromeDomains` | Thêm domain của đối tác gửi mail vào hộp publisher |
 | `ai` | AI chạy task Develop | `"claude"` | Hiện chỉ có `claude` (`docs/architecture.md` mục "Đổi AI") |
+| `adbDevices` | Máy Android module `build` cài APK lên: `{ "Z Fold6": "100.69.155.55" }` (tên → IP tailnet). Hub nối tới `<ip>:5555`. Một lần: bật Gỡ lỗi không dây trên máy, `adb pair <ip>:<cổng ghép nối> <mã>`, `adb connect <ip>:<cổng kết nối>`, `adb -s <ip>:<cổng> tcpip 5555`. Sau mỗi lần máy khởi động lại thì nhập cổng kết nối ở trang Build | `{}` (module `build` báo "chưa cấu hình") | IP trong `tailscale status`, các cổng ở Tùy chọn nhà phát triển → Gỡ lỗi không dây |
 | `segmentSync` | Việc của module `segsync` (D27): `{ "app": "brain", "segment": "google_user", "mediaSource": "googleadwords_int", "autoPublish": true }`. Campaign mới của network `mediaSource` được thêm vào segment `segment` trong tham số `user_segments` của app `app`, rồi publish. `autoPublish: false` = chỉ báo lệnh, không publish | Không có (module báo "chưa cấu hình") | Người dùng. `mediaSource` là giá trị `ua_media_source` trong Databuckets |
 
 ### Mỗi app trong `apps`
@@ -49,6 +51,9 @@ module bật theo mặc định ở bảng cuối. Biến `HUB_CONFIG` đổi đ
 | `playAccount` | Tên tài khoản developer đó, hiện trên trang | Play Console |
 | `storeTitle` | Tên app trong danh sách app của Play Console | Play Console. Mặc định bằng `name` |
 | `feedbackSubject` | Regex, không phân biệt hoa thường, khớp tiêu đề mail phản hồi của app | Chuỗi tiêu đề mail trong code phần "feedback" của app (tìm `mailto`, `EXTRA_SUBJECT`, `Feedback`) |
+| `kpiType` | Thang chính của bảng điểm KPI công ty: `IAA`, `Hybrid` hoặc `IAP`. Không có thì module `kpi` không chấm app này | Cột Type của sheet "[Falcon App] Bộ chỉ số đánh giá chất lượng sản phẩm"; app D0 là `IAA` |
+| `kpiFeatureEvent` | Event app gửi khi user tự dùng tính năng chính, cho chỉ số Use Feature/Home; một tên hoặc danh sách tên (user có một trong số đó là đã dùng). Không chọn event tự gửi khi vừa mở app hay ở màn hình đầu | Code analytics của app; người dùng xác nhận |
+| `kpiHomeEvent` | Event app gửi khi vào Home: Use Feature/Home = user mới vào Home có `kpiFeatureEvent` ÷ user mới vào Home. Không có thì chia cho mọi user mới, như trang công ty | Code analytics của app (thường `enter_screen_home`) |
 
 ### Vai trò profile Chrome (`chromeProfiles`)
 
@@ -57,7 +62,7 @@ Extension tự nhận vai trò theo domain của tài khoản đang đăng nhậ
 
 | Vai trò | Profile đăng nhập Chrome bằng | Mở ra |
 |---|---|---|
-| `falcon` | Tài khoản công ty | Play Console (`consoles`: vitals; `track`: các bước rollout), Jira khi không có `JIRA_PAT` |
+| `falcon` | Tài khoản công ty | Play Console (`consoles`: vitals, rating; `track`: các bước rollout), Jira khi không có `JIRA_PAT` |
 | `publisher` | Hộp thư publisher | Gmail (`gmail`: mail phản hồi), AdMob (`consoles`) |
 
 ## Module
@@ -65,16 +70,19 @@ Extension tự nhận vai trò theo domain của tài khoản đang đăng nhậ
 | Module | Trang | Hiện gì | Cần gì | Mặc định |
 |---|---|---|---|---|
 | `develop` | Develop | Bảng task giữa bạn và AI | `claude` đã đăng nhập, runner chạy, repo trong `apps` hoặc `repos` | Bật |
+| `build` | Develop | Build release một app rồi cài lên máy Android qua adb (D32), trang `/develop/build` | `develop` bật (runner chạy việc build), app có `repo` và `gradle`, `adbDevices`, Android SDK (adb) và JDK trên máy chạy hub | Tắt |
 | `jira` | Develop | Issue Jira giao cho bạn | `JIRA_PAT` trong `.env`, hoặc `bridge` và profile `falcon` | Tắt |
 | `report` | Report | Số hằng ngày theo app, MA7/MA28, cờ | `apps` và Databuckets. Thêm Crashlytics (`appId`) và mốc RC (`rcKey`) nếu có | Bật |
+| `kpi` | Report | Điểm KPI theo bộ chỉ số công ty, 3 thang | `kpiType` của app và Databuckets. Thêm Crash, ANR và rating (module `consoles` đọc Play Console), Native CTR (`admobNativeReport`), Use Feature/Home (`kpiFeatureEvent`, `kpiHomeEvent`) | Bật |
 | `track` | Theo dõi | So version, A/B | `apps` và Databuckets. Gợi ý A/B cần `rcKey`; crash theo version cần `appId`; rollout cần profile `falcon` và `playDev` | Bật |
+| `usage` | Vận hành | Usage của tài khoản Claude: giới hạn phiên 5 giờ và tuần, cờ ở Hôm nay, một dòng trên bảng Develop | `claude` đã đăng nhập. Dùng AI khác thì tắt | Bật |
 | `agents` | Vận hành | Phiên Claude Code và workflow 24 giờ qua | Transcript Claude Code (`~/.claude/projects`). Dùng AI khác thì tắt | Bật |
 | `repos` | Vận hành | Trạng thái git các repo, số version | git, `repo` của app và `repos` | Bật |
 | `crash` | Vận hành | Crashlytics 24 giờ | `appId` và `npx firebase-tools login` | Bật |
 | `rc` | Vận hành | Remote Config: version, tham số vừa đổi | `rcKey` và file key trong `rcKeyDir` | Bật |
 | `segsync` | Vận hành | Campaign mới tự thêm vào một segment, **có publish Remote Config** | `segmentSync`, app đó có `rcKey`, `rc.py` trong `rcKeyDir`, Databuckets | Tắt |
 | `market` | Vận hành | market-tool | market-tool chạy trên macOS của owner; người khác để tắt | Tắt |
-| `consoles` | Vận hành | Play Console vitals, AdMob | `bridge`, profile `falcon` (`playDev`) và `publisher` | Tắt |
+| `consoles` | Vận hành | Play Console vitals và rating, AdMob | `bridge`, profile `falcon` (`playDev`) và `publisher` | Tắt |
 | `bridge` | Vận hành | Trạng thái extension; mở cổng 8788 cho extension | Extension đã nạp (`docs/setup.md` bước 8) | Tắt |
 | `notify` | Vận hành | Thông báo, Web Push | Không. Đẩy tới điện thoại cần HTTPS qua Tailscale | Bật |
 | `gmail` | Phản hồi | Mail phản hồi của user | `bridge`, profile `publisher`, `feedbackSubject` | Tắt |

@@ -100,11 +100,19 @@ const CHROME_HOOKS = {
 function modeArgs(m: RunMode, rules: string[]) {
   // a task saved with Chrome on, in a copy whose list of browsers is now empty: off (no browser is anyone's to pick)
   const chrome = features.chrome && !!m.chrome && CHROME_BROWSERS.length > 0
-  const settings = { ...(m.ultracode ? { ultracode: true, workflowSizeGuideline: 'small' } : {}), ...(chrome ? { hooks: CHROME_HOOKS } : {}) }
+  // D33: an Opus task's subagents (Workflow agents, Agent tool) run Sonnet unless the call names a model. Opus workflow
+  // agents were 68% of a day's usage (20/11). Settings env is the CLI's only knob and reaches workflow agents; a
+  // per-agent model: 'opus' still wins (probe 2026-11-20, CLI 2.1.289). Sonnet, Haiku and Fable tasks inherit as before.
+  const sonnetAgents = !m.model || m.model === 'opus'
+  const settings = { ...(m.ultracode ? { ultracode: true, workflowSizeGuideline: 'small' } : {}), ...(chrome ? { hooks: CHROME_HOOKS } : {}),
+    ...(sonnetAgents ? { env: { CLAUDE_CODE_SUBAGENT_MODEL: 'sonnet' } } : {}) }
   return [...(m.model ? ['--model', m.model] : []), ...(m.effort ? ['--effort', m.effort] : []),
     ...(Object.keys(settings).length ? ['--settings', JSON.stringify(settings)] : []),
-    ...(chrome ? ['--chrome'] : []), '--append-system-prompt', [...rules, ...(chrome ? [CHROME_RULE] : [])].join('\n\n')]
+    ...(chrome ? ['--chrome'] : []), '--append-system-prompt', [...rules, ...(sonnetAgents ? [AGENT_MODEL_RULE] : []), ...(chrome ? [CHROME_RULE] : [])].join('\n\n')]
 }
+
+const AGENT_MODEL_RULE = 'Subagent và agent trong Workflow của task này mặc định chạy Sonnet (hub đặt để tiết kiệm). Agent đọc, gom, '
+  + 'tóm tắt dữ liệu cứ để mặc định. Chỉ truyền model: "opus" cho agent cần suy luận khó: review code tìm bug, chấm hay so kết quả, thiết kế.'
 
 const CHROME_RULE = [
   'Trình duyệt (Claude in Chrome): owner đã chọn sẵn trình duyệt cho task này; trong phiên này không ai trả lời được câu hỏi.',

@@ -339,6 +339,8 @@ export function readForm(f: URLSearchParams, parseVn: (s: string) => number, old
     : !arms.every(a => ARM_RE.test(a)) ? 'Nhánh chỉ gồm chữ, số, dấu chấm, gạch dưới, gạch ngang.'
     : w.length !== arms.length || !w.every(x => Number.isFinite(x) && x > 0) ? 'Tỉ lệ chia cần đúng một số dương cho mỗi nhánh.'
     : !Number.isFinite(start) ? 'Cần thời điểm bắt đầu.' : end != null && !(Number.isFinite(end) && end > start) ? 'Kết thúc phải sau bắt đầu.'
-    : !(Number.isInteger(horizon) && horizon >= 1 && horizon <= 28) ? 'Số ngày trước khi kết luận: từ 1 đến 28.' : ''
+    : !(Number.isInteger(horizon) && horizon >= 1 && horizon <= 28) ? 'Số ngày trước khi kết luận: từ 1 đến 28.'
+    // the select lists every app's metrics; another app's would never be pulled for this run and read as 0 (D28)
+    : !metricsFor(app).some(m => m.id === metric) ? 'Chỉ số chính này không có ở app đã chọn.' : ''
   return { why, run: { app, kind: kind as Run['kind'], name, arms, weights: w, start_at: start, end_at: end, horizon, metric, cond: (f.get('cond') ?? '').trim().slice(0, 120) || null, note: (f.get('note') ?? '').slice(0, 2000) || null } }
 }

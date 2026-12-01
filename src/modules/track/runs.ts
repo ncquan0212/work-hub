@@ -182,7 +182,7 @@ const lit = (xs: string[]) => xs.map(x => { if (!ARM_RE.test(x)) throw new Error
 
 export const D0_RUN: Record<string, string[]> = {
   '*': ['session_start', 'complete_onboard', 'ad_revenue', 'iap_purchase_show', 'iap_purchase_success'],
-  idol: ['prank_call_start', 'chat_open'], brain: ['enter_game_play'], xremote: ['remote_tv_connected', 'cast_started'], xcast: ['remote_tv_connected', 'cast_started'],
+  idol: ['prank_call_start', 'chat_open'], brain: ['enter_game_play'], xremote: ['remote_tv_connected', 'cast_started'], xcast: ['cast_connected', 'cast_started'],
 }
 
 export type RunQuery = { run: number; arm: string; kind: 'hour' | 'd0' | 'mode' | 'ret'; eql: string; ran: string; cols: string[] }
@@ -286,14 +286,16 @@ export const METRICS: RunMetric[] = [
   { id: 'audio', label: 'AudioUserRate (D0)', kind: 'prop', unit: 'pct', src: 'total', num: 'prank_call_start.audio.users', den: 'complete_onboard.users', rd: 0, apps: ['idol'] },
   { id: 'chat', label: 'ChatUserRate (D0)', kind: 'prop', unit: 'pct', src: 'total', num: 'chat_open.users', den: 'complete_onboard.users', rd: 0, apps: ['idol'] },
   { id: 'play', label: 'Chơi game (D0)', kind: 'prop', unit: 'pct', src: 'total', num: 'enter_game_play.users', den: BASE, rd: 0, apps: ['brain'] },
-  { id: 'connect', label: 'Kết nối TV (D0)', kind: 'prop', unit: 'pct', src: 'total', num: 'remote_tv_connected.users', den: BASE, rd: 0, apps: ['xremote', 'xcast'] },
+  { id: 'connect', label: 'Kết nối TV (D0)', kind: 'prop', unit: 'pct', src: 'total', num: 'remote_tv_connected.users', den: BASE, rd: 0, apps: ['xremote'] },
+  // XCast: cast connects, not the remote's (D28)
+  { id: 'connect_cast', label: 'Kết nối cast (D0)', kind: 'prop', unit: 'pct', src: 'total', num: 'cast_connected.users', den: BASE, rd: 0, apps: ['xcast'] },
   { id: 'cast', label: 'Cast (D0)', kind: 'prop', unit: 'pct', src: 'total', num: 'cast_started.users', den: BASE, rd: 0, apps: ['xremote', 'xcast'] },
   { id: 'paywall', label: 'Thấy paywall (D0)', kind: 'prop', unit: 'pct', src: 'total', num: 'iap_purchase_show.users', den: BASE, rd: 0 },
   { id: 'buy', label: 'Mua IAP (D0)', kind: 'prop', unit: 'pct', src: 'total', num: 'iap_purchase_success.users', den: BASE, rd: 0 },
 ]
 export const metricsFor = (app: string) => METRICS.filter(m => !m.apps || m.apps.includes(app))
 /** The headline metrics on a run's card, the primary first. */
-export const HEADLINE: Record<string, string[]> = { idol: ['d1', 'ltv3', 'video', 'ads'], brain: ['d1', 'ltv3', 'play', 'ads'], xremote: ['d1', 'ltv3', 'connect', 'ads'], xcast: ['d1', 'ltv3', 'connect', 'ads'] }
+export const HEADLINE: Record<string, string[]> = { idol: ['d1', 'ltv3', 'video', 'ads'], brain: ['d1', 'ltv3', 'play', 'ads'], xremote: ['d1', 'ltv3', 'connect', 'ads'], xcast: ['d1', 'ltv3', 'connect_cast', 'ads'] }
 export const DEFAULT_METRIC = 'd1'
 export const primaryOf = (r: Pick<Run, 'metric'>) => METRICS.find(x => x.id === (r.metric ?? DEFAULT_METRIC)) ?? METRICS[0]
 

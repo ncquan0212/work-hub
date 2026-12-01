@@ -8,7 +8,7 @@ Tài liệu này dành cho agent (hoặc người) cần thêm, sửa hay xoá m
 | Service | Chạy | Việc | Mẫu chạy nền (macOS, Ubuntu, Windows) |
 |---|---|---|---|
 | **hub** | `node src/main.ts` | Lấy số theo lịch, phục vụ trang web (127.0.0.1:8787) và cầu nối cho extension (127.0.0.1:8788) | `deploy/macos/com.work-hub.plist`, `deploy/linux/work-hub.service`, `deploy/windows/work-hub.xml` |
-| **runner** | `node src/runner/main.ts` | Chạy các lượt AI của bảng Develop (`claude -p`) | `deploy/macos/com.work-hub.runner.plist`, `deploy/linux/work-hub-runner.service`, `deploy/windows/work-hub-runner.xml` |
+| **runner** | `node src/runner/main.ts` | Chạy các lượt AI của bảng Develop (`claude -p`) và việc build của module `build` (D32) | `deploy/macos/com.work-hub.runner.plist`, `deploy/linux/work-hub-runner.service`, `deploy/windows/work-hub-runner.xml` |
 
 `npm run setup` (`deploy/setup.ts`) điền đường dẫn của máy vào các mẫu đó, ghi ra `data/deploy/` và in lệnh cài; người
 dùng tự dán lệnh. Runner không nạp `.env`, nên token của hub không tới được task.
@@ -96,16 +96,19 @@ Code dùng chung nằm trong `src/lib/`:
 | Nhóm | Module | Nguồn | Lịch | Mặc định |
 |---|---|---|---|---|
 | Develop | `develop` | Bảng task (SQLite), runner | Theo thao tác của người dùng | Bật |
+| Develop | `build` | Gradle trong repo của app, adb tới máy trong `adbDevices` (D32). Hub kiểm máy, runner build và cài | 2 phút (kiểm máy); build theo thao tác | Tắt |
 | Develop | `jira` | Jira REST, qua PAT (`JIRA_PAT`) hoặc qua extension | 5 phút | Tắt |
 | Report | `report` | Databuckets (4 lần gọi), Crashlytics theo ngày, các mốc RC | 07:05 (ngày UTC trọn lúc 07:00 giờ VN) | Bật |
+| Report | `kpi` | Databuckets (1 lần gọi, 5 EQL của bảng điểm công ty); Crash, ANR, rating Play Console và Native CTR AdMob của `consoles`. Panel "Điểm KPI" và trang `/report/kpi/<app>` (D31) | 07:10 | Bật |
 | Theo dõi | `track` | Databuckets, điều kiện RC, Crashlytics theo version, Play Console qua extension | 30 phút, mỗi phần một đồng hồ | Bật |
+| Vận hành | `usage` | `claude -p /usage` (0 token) rồi `~/.claude.json`: giới hạn phiên và tuần của cả tài khoản (D29). Một dòng trên bảng Develop và trong khung Trạng thái của task | 60 giây | Bật |
 | Vận hành | `agents` | Transcript Claude Code | 60 giây | Bật |
 | Vận hành | `repos` | git (`--no-optional-locks`) | 60 giây | Bật |
 | Vận hành | `crash` | Crashlytics 24h | 30 phút | Bật |
 | Vận hành | `rc` | Remote Config: version và tham số vừa đổi | 15 phút | Bật |
 | Vận hành | `segsync` | Databuckets (1 lần gọi), Remote Config: thêm campaign mới của một network vào một segment rồi **publish** (D27) | 07:05, cùng giờ Report | Tắt |
 | Vận hành | `market` | Log, state.db và launchd của market-tool (chỉ máy owner) | 60 giây | Tắt |
-| Vận hành | `consoles` | Play Console vitals và AdMob, đọc trang qua extension | 07:05, cùng giờ Report | Tắt |
+| Vận hành | `consoles` | Play Console vitals, rating mặc định (cho `kpi`) và AdMob, đọc trang qua extension | 07:05, cùng giờ Report | Tắt |
 | Vận hành | `bridge` | Trạng thái extension, cổng 8788 | — | Tắt |
 | Vận hành | `notify` | Thông báo, Web Push (mục dưới) | Gửi 5 giây một lần | Bật |
 | Phản hồi | `gmail` | Feed Atom của hộp thư publisher qua extension | 30 phút | Tắt |
@@ -143,6 +146,8 @@ Cột "Mặc định" là `DEFAULT_MODULES` trong `src/config.ts`; module nào c
    - Chế độ của task (`model`, `effort`, `ultracode`, `chrome`; `isolated` ở bước 4) thành `--model`, `--effort`,
      `--settings {"ultracode":true,"workflowSizeGuideline":"small"}`, `--chrome` kèm `--append-system-prompt` (trình duyệt
      trong `chromeBrowsers` của config, theo deviceId), truyền lại ở mọi lượt. Form chỉ hiện ô mà AI có (`features`).
+     Task Opus (hay model mặc định) thêm `--settings {"env":{"CLAUDE_CODE_SUBAGENT_MODEL":"sonnet"}}`: subagent và agent
+     Workflow chạy Sonnet, trừ agent được gọi với `model: "opus"` (D33).
      `chromeBrowsers` rỗng thì không có ô Chrome. Kèm hook `src/runner/chrome-guard.ts`
      (PreToolUse, cả subagent): tool trình duyệt bị từ chối cho tới khi chọn được một id được phép; runner xoá dấu đã chọn
      trước mỗi lượt.
@@ -181,6 +186,11 @@ Cột "Mặc định" là `DEFAULT_MODULES` trong `src/config.ts`; module nào c
 5. **Xong lượt làm.** Runner ghi diff stat vào luồng trao đổi: cả worktree, hoặc trong working tree chính chỉ các
    file lượt đó sửa qua Edit/Write (runner gom từ stream), theo từng repo khi lượt sửa cả repo khác. Task chuyển sang
    "Chờ bạn xem".
+6. **Task bỏ đó gần 1 giờ thì runner tự compact (D30).** Task đang chờ bạn (Chờ bạn, Chờ bạn xem), context từ 100k
+   token chưa compact, không lượt nào mở, lượt xong gần nhất cách 55–58 phút và không phải lần tự compact: runner xếp
+   một lượt `/compact` (`develop_turns.auto = 1`, `idleCompacts` trong `store.ts`). Lượt đó không đổi trạng thái task,
+   không gửi thông báo; luồng có một dòng. Bạn nhắn vào lúc nó chạy thì nó thành lượt thường. Usage gần giới hạn vẫn
+   compact.
 
 ## Đổi AI chạy Develop
 
@@ -239,6 +249,7 @@ model rẻ, file giả, rồi ghi kết quả vào [decisions.md](decisions.md) 
 **Còn gắn với Claude Code ngoài adapter:**
 - Module `agents` đọc transcript của Claude Code (`~/.claude/projects/`). Dùng AI khác thì tắt module này, hoặc viết module
   tương ứng.
+- Module `usage` chạy `claude -p /usage` và đọc `~/.claude.json`. Dùng AI khác thì tắt nó; dòng usage trên bảng Develop tự ẩn.
 - Chế độ Chrome của Develop là Claude in Chrome (`--chrome`, deviceId trong `chromeBrowsers`, hook
   `src/runner/chrome-guard.ts`). AI khác không có thì `features.chrome = false` và ô Chrome ẩn.
 - Token Databuckets: `.env` trước, rồi tới cấu hình MCP của Claude Code (`~/.claude.json`).
@@ -332,7 +343,8 @@ model rẻ, file giả, rồi ghi kết quả vào [decisions.md](decisions.md) 
   vài lần với khoảng 36 ngày), thì cả kết quả bị bỏ.
 - Mỗi kết quả tối đa 1.000 dòng.
 - Ngày tính theo UTC. Bucket đầu (thiếu) và bucket hôm nay (đang chạy) luôn bị bỏ.
-- Report: 4 lần gọi mỗi ngày, và 4 lần ngay ở lần chạy đầu khi có app. Theo dõi: 1 lần gọi D0 mỗi ngày (cũng ngay ở lần chạy đầu), 1 lần gọi (tối đa 7 EQL) cho mỗi đợt đang chạy mỗi 6 giờ, và truy vấn theo giờ của đề xuất trong vài ngày đầu. Segment (`segsync`, khi bật): 1 lần gọi mỗi ngày. Không bao giờ tự gọi lại.
+- Report: 4 lần gọi mỗi ngày, và 4 lần ngay ở lần chạy đầu khi có app. Điểm KPI (`kpi`): 1 lần gọi mỗi ngày (5 EQL), cũng
+  ngay ở lần chạy đầu khi có app có `kpiType`. Theo dõi: 1 lần gọi D0 mỗi ngày (cũng ngay ở lần chạy đầu), 1 lần gọi (tối đa 7 EQL) cho mỗi đợt đang chạy mỗi 6 giờ, và truy vấn theo giờ của đề xuất trong vài ngày đầu. Segment (`segsync`, khi bật): 1 lần gọi mỗi ngày. Không bao giờ tự gọi lại.
 
 ## Lệnh
 

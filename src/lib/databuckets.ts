@@ -127,7 +127,10 @@ export function toRows(data: unknown[][]): Row[] {
   return body.map(r => Object.fromEntries((head as string[]).map((h, i) => [h, (r[i] ?? null) as string | number | null])))
 }
 
-export type Query = { eql: string; cols: string[] }
+/** `ran`: the EQL as the engine reports it back, when that differs from the one sent (a list: any of them). An absolute
+ *  `time from … to …` comes back with `to` one day later than sent (probed 2026-11-09, Theo dõi), so such a query is
+ *  sent a day early and checked against `ran`. */
+export type Query = { eql: string; cols: string[]; ran?: string | string[] }
 
 const textJson = (res: any) => {
   const text = res?.content?.find((c: any) => c?.type === 'text')?.text
@@ -168,7 +171,7 @@ export async function askAgent(s: { call(name: string, args: object): Promise<an
  * chat on their side, so small queries share a call). Throws (no data at all) when the agent ran a
  * different query, returned a truncated result, missed a query, or failed.
  */
-export async function runEql(queries: Query[], signal: AbortSignal, timeoutMs = CALL_TIMEOUT) {
+export async function runEql(queries: Query[], signal: AbortSignal, timeoutMs = CALL_TIMEOUT, each = false) {
   const sig = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
   const s = await mcpSession(sig)
   const question = [
@@ -178,16 +181,20 @@ export async function runEql(queries: Query[], signal: AbortSignal, timeoutMs = 
       : `Execute each of the ${queries.length} EQL queries below exactly as written, once each, in order. No exploration, no follow-up queries, no chart, no rewriting.`,
     // the agent always translates EQL into its own query model; asking it to refuse rather than "change" made it
     // refuse everything (2026-11-08), so ask for a faithful translation instead. runEql still checks the result.
-    'Translate it faithfully into your query model: keep every clause (bucket 1 day, since N days ago, retention_day, every filter value); do not drop or add anything.',
+    // the example clauses once read as a list to add: on 2026-11-18 the agent put `bucket 1 day` into segsync's query,
+    // which has none (17/11, same prompt, ran as written). So: only the clauses written, and say what not to add.
+    'Translate it faithfully into your query model: keep exactly the clauses written (since, bucket, retention_day, every filter value) and add none: a query with no bucket clause must run with no bucket.',
+    // Theo dõi 2026-11-09: the agent once moved a stage's absolute `time from` to the day before at 00:00
+    ...queries.some(q => q.ran) ? ['Keep every absolute time range exactly as written, to the second, in every stage: do not round it to whole days or widen it.'] : [],
     'Reply with the Query results block only.',
     ...queries.flatMap((q, i) => [queries.length > 1 ? `Query ${i + 1}:` : '', '```', q.eql, '```']).filter(Boolean),
   ].join('\n')
   const out = await askAgent(s, question, sig)
   if (out.agent_run_failed) throw new Error(`Databuckets: agent lỗi: ${String(out.reply ?? '').slice(0, 160)}`)
   const results = parseQueryResults(String(out.reply ?? ''))
-  return queries.map((q, i) => {
-    const want = normEql(q.eql)
-    const r = results.find(x => x.eql && normEql(x.eql) === want)
+  const check = (q: Query, i: number) => {
+    const wants = [q.ran ?? q.eql].flat().map(normEql), want = wants[0]
+    const r = results.find(x => x.eql && wants.includes(normEql(x.eql)))
     if (!r) {
       const ran = results[i]?.eql ?? results[0]?.eql
       throw new Error(ran ? `Databuckets: agent đã đổi EQL (truy vấn ${i + 1}): ${eqlDiff(want, normEql(ran))}` : `Databuckets: thiếu kết quả truy vấn ${i + 1}`)
@@ -199,6 +206,10 @@ export async function runEql(queries: Query[], signal: AbortSignal, timeoutMs = 
     const head = r.data[0] as string[]
     const missing = q.cols.filter(c => !head.includes(c))
     if (missing.length) throw new Error(`Databuckets: thiếu cột ${missing.join(', ')} (truy vấn ${i + 1})`)
-    return { rows: toRows(r.data), eql: r.eql ?? q.eql, ms: Math.round((r.duration ?? 0) * 1000) }
+    return { rows: toRows(r.data), eql: r.eql ?? q.eql, ms: Math.round((r.duration ?? 0) * 1000), error: undefined as string | undefined }
+  }
+  // `each`: a query the agent changed (or cut, or left out) gives its own `error` instead of failing the others (kpi, D31)
+  return queries.map((q, i) => {
+    try { return check(q, i) } catch (e) { if (!each) throw e; return { rows: [] as Row[], eql: '', ms: 0, error: (e as Error).message } }
   })
 }
