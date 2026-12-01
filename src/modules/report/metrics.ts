@@ -1,9 +1,11 @@
 // What the Report shows, as data. A daily metric is Σnum (÷ Σden) over stored facts; the moving
 // averages then sum numerators and denominators over the window (lib/stats.ts). To add a metric: add a
 // line here (and, if it needs a new fact, a column or event in queries.ts).
+import { num, usd } from '../../core/html.ts'
 import type { Pt } from '../../lib/stats.ts'
 
-export type Unit = 'int' | 'num' | 'pct' | 'usd' | 'usd3' | 'sec' | 'min'
+// 'pct2' = a percentage where the second decimal carries meaning (99,76% vs 99,96% is a doubling of crashes)
+export type Unit = 'int' | 'num' | 'pct' | 'pct2' | 'usd' | 'usd3' | 'sec' | 'min'
 type Term = string | [string, number] // fact key, weight (default 1)
 
 export type MetricDef = {
@@ -43,8 +45,8 @@ export const METRICS: MetricDef[] = [
     { id: `share_${f}`, label: `Tỉ trọng doanh thu (${FMT_LABEL[f]})`, unit: 'pct', group: 'ads', num: [`fmt.${f}.rev`], den: FMT.map(x => `fmt.${x}.rev`), base: 'fmt._ran' },
   ]),
   // Kỹ thuật (Crashlytics, FATAL only)
-  { id: 'crash_free', label: 'Crash-free user', unit: 'pct', group: 'tech', num: ['crash.total', ['crash.users', -1]], den: ['crash.total'], base: 'crash.total', key: true },
-  { id: 'anr', label: 'User bị ANR', unit: 'pct', group: 'tech', num: ['anr.users'], den: ['crash.total'], base: 'crash.total' },
+  { id: 'crash_free', label: 'Crash-free user', unit: 'pct2', group: 'tech', num: ['crash.total', ['crash.users', -1]], den: ['crash.total'], base: 'crash.total', key: true },
+  { id: 'anr', label: 'User bị ANR', unit: 'pct2', group: 'tech', num: ['anr.users'], den: ['crash.total'], base: 'crash.total' },
 
   // Riêng từng app (plan 3b)
   { id: 'play', label: 'DAU chơi game', unit: 'pct', group: 'app', base: 'ev._ran', apps: ['brain'], num: ['enter_game_play.users'], den: ['session_start.users'] },
@@ -120,25 +122,35 @@ export function cohortPoint(d: CohortDef, cohort: string, size: number | undefin
   return { num: rev, den: size }
 }
 
+/** A percentage with a fixed number of decimals (a column then lines up), and a value under 100% never rounds up to
+ *  "100%" (crash-free 99,996% would otherwise read as no crash at all). */
+const pctText = (v: number, digits: number) => {
+  const p = v * 100
+  return num(v < 1 && p.toFixed(digits) === (100).toFixed(digits) ? 100 - 10 ** -digits : p, digits) + '%'
+}
+
 export function fmtUnit(u: Unit, v: number | null | undefined) {
   if (v == null || !Number.isFinite(v)) return '—'
   switch (u) {
     case 'int': return Math.round(v).toLocaleString('vi-VN')
     case 'num': return v.toLocaleString('vi-VN', { maximumFractionDigits: 2 })
-    case 'pct': return (v * 100).toLocaleString('vi-VN', { maximumFractionDigits: v < 0.1 ? 2 : 1 }) + '%'
-    case 'usd': return '$' + v.toLocaleString('vi-VN', { maximumFractionDigits: v < 100 ? 2 : 0 })
-    case 'usd3': return '$' + v.toLocaleString('vi-VN', { maximumFractionDigits: 4 })
+    case 'pct': return pctText(v, v < 0.1 ? 2 : 1) // under 10% the second decimal is the news: 0,83% against 0,78% is not 0,8%
+    case 'pct2': return pctText(v, 2)
+    case 'usd': return usd(v, v < 100 ? 2 : 0) // unit after the figure, as everywhere on the hub: "2.190 US$"
+    case 'usd3': return usd(v, 4)
     case 'sec': return v.toLocaleString('vi-VN', { maximumFractionDigits: 1 }) + ' s'
     case 'min': return v.toLocaleString('vi-VN', { maximumFractionDigits: 1 }) + ' phút'
   }
 }
 
-/** Compact axis label (10K, 1,2M). */
-export function axisUnit(u: Unit, v: number) {
-  if (u === 'pct') return (v * 100).toLocaleString('vi-VN', { maximumFractionDigits: 1 }) + '%'
-  const pre = u === 'usd' || u === 'usd3' ? '$' : ''
-  const a = Math.abs(v)
-  if (a >= 1e6) return pre + (v / 1e6).toLocaleString('vi-VN', { maximumFractionDigits: 1 }) + 'M'
-  if (a >= 1e4) return pre + (v / 1e3).toLocaleString('vi-VN', { maximumFractionDigits: 0 }) + 'K'
-  return pre + v.toLocaleString('vi-VN', { maximumFractionDigits: a < 1 ? 3 : a < 10 ? 2 : 0 })
+/** Compact axis label. One axis, one style: K from a top of 10.000 and M from 1 000 000, and the same number of decimals
+ *  on every label (the step decides, so "99,4% … 99,8%, 100,0%" and not "100%"), never "10K" over "8.000". Money gets no
+ *  currency here: "2.000 US$" does not fit the 44-unit gutter, and the figure above the chart, its end value and the
+ *  tooltips all say "US$". */
+export function axisUnit(u: Unit, v: number, hi: number, step: number) {
+  const pct = u === 'pct' || u === 'pct2'
+  const [div, tail] = pct ? [0.01, '%'] : Math.abs(hi) >= 1e6 ? [1e6, 'M'] : Math.abs(hi) >= 1e4 ? [1e3, 'K'] : [1, '']
+  if (v === 0) return '0' + (pct ? '%' : '') // not "0K"
+  const d = (() => { for (let k = 0; k < 4; k++) if (Math.abs((step / div) * 10 ** k - Math.round((step / div) * 10 ** k)) < 1e-9) return k; return 4 })()
+  return (v / div).toLocaleString('vi-VN', { minimumFractionDigits: d, maximumFractionDigits: d }) + tail
 }

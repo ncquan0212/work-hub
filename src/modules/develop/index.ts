@@ -5,13 +5,13 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { APPS, ENABLED, REPOS } from '../../config.ts'
-import { ago, board, boardHead, cut, empty, esc, num, pill, section, TZ } from '../../core/html.ts'
-import { md } from '../../core/md.ts'
+import { ago, board, cut, empty, esc, pill, section, TZ, usd } from '../../core/html.ts'
+import { inline, md, plain } from '../../core/md.ts'
 import type { Alert, Module, Req, Res, Upload, View, Waiting } from '../../core/types.ts'
 import { buildForm } from '../build/index.ts'
 import { usageLine } from '../usage.ts'
 import { ai, chromeOn, firstDiscussPrompt, modeLabel, modelChoice, modelName, parseMode, replyPrompt, taskMessage } from './prompts.ts'
-import { activity, addMessage, commandsFor, compactedSince, CONTEXT_WARN, contextShare, createTask, getFile, getTask, HAS_SIPS, kTokens, initStore, listTasks, MAX_IMAGES, messages, openTurn, queueTurn, requestCancel, saveImages, setMode, setStatus, storable, takesReply, resolvedModels, composeState, type ComposeState,
+import { activity, addMessage, commandsFor, compactedSince, CONTEXT_WARN, contextShare, createTask, failedTurn, getFile, getTask, HAS_SIPS, kTokens, initStore, listTasks, MAX_IMAGES, messages, openTurn, queueTurn, requestCancel, saveImages, setMode, setStatus, storable, takesReply, resolvedModels, composeState, type ComposeState,
   STATUS_LABEL, taskFiles, turns, type DevFile, type Message, type RunMode, type Task, type TaskStatus, type Turn } from './store.ts'
 
 const TONE: Record<TaskStatus, 'ok' | 'warn' | 'bad' | 'info' | 'mute'> = {
@@ -24,7 +24,6 @@ const COLUMNS: { title: string; note: string; tone: 'warn' | 'run' | 'ok'; statu
 ]
 const repoName = (k: string) => REPOS.find(r => r.key === k)?.name ?? k
 const csrfField = (v: View) => `<input type="hidden" name="_csrf" value="${esc(v.csrf)}">`
-const usd = (x: number) => `$${num(x, 2)}` // vi-VN like every other page: $4,12 (a dot is a thousands mark)
 const hhmm = (t: number) => new Date(t).toLocaleTimeString('vi-VN', { timeZone: TZ, hour: '2-digit', minute: '2-digit' })
 /** "Đọc /Users/…/ads/AdManager.kt" → "Đọc …/ads/AdManager.kt": a card has room for the file, not the path. */
 const shortPaths = (s: string) => s.replace(/\/(?:[^\s/]+\/)+([^\s/]+\/[^\s/]+)/g, '…/$1')
@@ -35,10 +34,7 @@ const relPaths = (s: string, t: Task) => [t.worktree, REPOS.find(r => r.key === 
 export function steps(text: string) {
   return [...text.matchAll(/^\s*[-*] \[( |x|X)\] (.+)$/gm)].map(m => ({ done: m[1] !== ' ', text: m[2].trim() }))
 }
-function lastSteps(v: View, id: number) {
-  const m = messages(v.db, id).findLast(m => m.who === 'claude')
-  return m ? steps(m.text) : []
-}
+const STEP_LONG = 70 // about two lines in the side panel; a longer step folds
 const progress = (st: { done: boolean }[]) => {
   const n = st.filter(s => s.done).length
   return `<progress class="develop-bar" value="${n}" max="${st.length}" aria-label="${n} trên ${st.length} bước xong"></progress>`
@@ -53,27 +49,56 @@ function liveLine(v: View, open: Turn | undefined) {
   return `<span class="develop-card-live"><span>${esc(last ? shortPaths(last.text) : open.status === 'cancel' ? 'Đang dừng' : 'Đang bắt đầu')}</span></span>`
 }
 
-function card(v: View, t: Task) {
-  const closed = t.status === 'done' || t.status === 'cancelled'
-  const live = t.status === 'discussing' || t.status === 'working' ? liveLine(v, openTurn(v.db, t.id)) : ''
-  const st = closed ? [] : lastSteps(v, t.id)
-  // owner 2026-11-16: the board says which open task is near its context limit
-  const share = closed || !ai.features.context ? null : contextShare(t)
-  const ctx = share != null && share >= CONTEXT_WARN ? pill('warn', `Context ${Math.round(share * 100)}%`) : ''
-  return `<li><a class="tile develop-card" href="/develop/task/${t.id}#latest">
-    <span class="develop-card-top"><span class="develop-card-pills">${pill(TONE[t.status], STATUS_LABEL[t.status])}${ctx}</span><span class="develop-id">#${t.id}</span></span>
-    <strong class="develop-card-title">${esc(t.title)}</strong>${live}
-    ${st.length ? `<span class="develop-card-steps">${progress(st)}<span>${st.filter(s => s.done).length}/${st.length} bước</span></span>` : ''}
-    <span class="develop-card-meta"><span class="develop-repo">${esc(repoName(t.repo))}</span>${t.jira_key ? `<span class="tag">${esc(t.jira_key)}</span>` : ''}${t.model || t.effort || t.ultracode || t.chrome || t.isolated ? `<span class="develop-mode-tag">${esc(modeLabel(t, resolvedModels(v.db)))}</span>` : ''}
-      <span class="develop-age"><span>${esc(ago(t.updated_at, v.now))}</span>${t.cost_usd ? `<span class="develop-cost">${usd(t.cost_usd)}</span>` : ''}</span></span></a></li>`
+/** A task waiting on the owner whose last turn failed (session limit, runner died, hub stopped it): the runner hands it back as
+ *  "Chờ bạn" like any other, so the card and the page say it (plan §19, DEV-06). The error, or undefined. */
+const failure = (v: View, t: Task) => t.status === 'awaiting' || t.status === 'review' ? failedTurn(v.db, t.id) : undefined
+const FAILED = pill('bad', 'Lượt lỗi')
+
+const DAY = 86_400_000
+const DONE_SHOWN = 8 // "Xong gần đây" lists this many; the rest is one tap away (the all-tasks page)
+
+/** A task that is closed: one compact row (a card per finished task made the board four screens long, DEV-09).
+ *  `status`: name the status in the line, for a list that mixes them (the all-tasks page). */
+function row(v: View, t: Task, status = false) {
+  const first = status ? STATUS_LABEL[t.status] : t.status === 'cancelled' ? 'Đã huỷ' : ''
+  return `<li><a class="develop-row" href="/develop/task/${t.id}#latest"><span class="develop-id">#${t.id}</span><strong>${esc(t.title)}</strong>
+    <span class="develop-row-meta">${[first, esc(repoName(t.repo)), esc(ago(t.updated_at, v.now)), t.cost_usd ? usd(t.cost_usd, 2) : ''].filter(Boolean).join(', ')}</span></a></li>`
 }
 
+function card(v: View, t: Task) {
+  const bad = failure(v, t)
+  const waits = t.status === 'awaiting' || t.status === 'review'
+  const live = t.status === 'discussing' || t.status === 'working' ? liveLine(v, openTurn(v.db, t.id))
+    : bad != null ? `<span class="develop-card-live"><span>${esc(cut(bad, 80))}</span></span>` : ''
+  const last = messages(v.db, t.id).findLast(m => m.who === 'claude')
+  const st = last ? steps(last.text) : []
+  // what Claude last said, so the card says what it waits for and not only the title the owner gave it (DEV-15); a task
+  // that fails has its error above instead
+  const ask = waits && bad == null && last ? `<span class="develop-card-ask">${esc(cut(plain(last.text.replace(/\s+/g, ' ')), 150))}</span>` : ''
+  // owner 2026-11-16: the board says which open task is near its context limit
+  const share = !ai.features.context ? null : contextShare(t)
+  const ctx = share != null && share >= CONTEXT_WARN ? pill('warn', `Context ${Math.round(share * 100)}%`) : ''
+  const done = st.filter(s => s.done).length
+  const late = waits && v.now - t.updated_at > DAY // the same 24 h as the alert on Hôm nay
+  return `<li><a class="tile develop-card" href="/develop/task/${t.id}#latest">
+    <span class="develop-card-top"><span class="develop-card-pills">${pill(TONE[t.status], STATUS_LABEL[t.status])}${bad != null ? FAILED : ''}${ctx}</span><span class="develop-id">#${t.id}</span></span>
+    <strong class="develop-card-title">${esc(t.title)}</strong>${ask}${live}
+    ${done ? `<span class="develop-card-steps">${progress(st)}<span>${done}/${st.length} bước</span></span>` : ''}
+    <span class="develop-card-meta"><span class="develop-repo">${esc(repoName(t.repo))}</span>${t.jira_key ? `<span class="tag">${esc(t.jira_key)}</span>` : ''}
+      <span class="develop-age${late ? ' is-late' : ''}"><span>${esc(ago(t.updated_at, v.now))}</span>${t.cost_usd ? `<span class="develop-cost">${usd(t.cost_usd, 2)}</span>` : ''}</span></span></a></li>`
+}
+
+/** The lanes. "Claude đang làm" is a lane only while it has work (an empty one took a third of the width); the head says
+ *  when Claude is idle. "Xong gần đây" is rows, the first few. */
 function lanes(v: View) {
   const all = listTasks(v.db)
-  return `<div class="develop-lanes">${COLUMNS.map(c => {
-    const xs = all.filter(t => c.statuses.includes(t.status)).filter(t => !['done', 'cancelled'].includes(t.status) || v.now - t.updated_at < 14 * 86_400_000)
+  const cols = COLUMNS.map(c => ({ c, xs: all.filter(t => c.statuses.includes(t.status)).filter(t => !['done', 'cancelled'].includes(t.status) || v.now - t.updated_at < 14 * DAY) }))
+    .filter(x => x.c.tone !== 'run' || x.xs.length)
+  return `<div class="develop-lanes develop-lanes-${cols.length}">${cols.map(({ c, xs }) => {
+    const closed = c.tone === 'ok', shown = closed ? xs.slice(0, DONE_SHOWN) : xs
+    const more = closed ? `<p class="develop-more"><a href="/develop/all">${xs.length > shown.length ? `Xem tất cả ${all.length} task` : 'Tất cả task, có ô tìm'}</a></p>` : ''
     return `<div class="develop-lane develop-lane-${c.tone}"><div class="develop-lane-head"><h3>${esc(c.title)}</h3><span class="develop-n">${xs.length}</span><p>${esc(c.note)}</p></div>
-      ${xs.length ? `<ul class="develop-cards">${xs.map(t => card(v, t)).join('')}</ul>` : `<p class="develop-lane-empty">${esc(c.none)}</p>`}</div>`
+      ${xs.length ? `<ul class="develop-cards${closed ? ' develop-rows' : ''}">${shown.map(t => closed ? row(v, t) : card(v, t)).join('')}</ul>${more}` : `<p class="develop-lane-empty">${esc(c.none)}</p>${more}`}</div>`
   }).join('')}</div>`
 }
 
@@ -111,6 +136,7 @@ const howItRuns = () => section('Sau khi tạo', `<ol class="develop-how">
     <li><b>Bạn bấm “Duyệt và làm”.</b><span>Claude sửa thẳng trong working tree chính của repo, không push, chỉ commit khi bạn bảo. Chọn “Worktree riêng” thì Claude làm trong worktree của task, không commit.</span></li>
     <li><b>Bạn xem thay đổi.</b><span>Hệ thống liệt kê file lượt đó sửa. Task chuyển sang “Chờ bạn xem”.</span></li></ol>`, '', '', { cls: 'develop-how-panel' })
 
+const ACTS_SHOWN = 3
 function liveSection(v: View, t: Task, open: Turn) {
   const acts = activity(v.db, open.id)
   const queued = open.status === 'queued'
@@ -119,8 +145,11 @@ function liveSection(v: View, t: Task, open: Turn) {
   const since = queued ? `xếp hàng ${ago(open.created_at, v.now)}` : `bắt đầu ${ago(open.started_at ?? open.created_at, v.now)}`
   // while a job runs in the background, stopping the turn stops the job too (task #5 lost its analysis that way)
   const stop = `<form method="post" action="/develop/task/${t.id}/cancel">${csrfField(v)}<button type="submit" class="danger">${bg ? 'Dừng cả việc chạy nền' : 'Dừng lượt này'}</button></form>`
+  // the last few lines are what is happening; the earlier ones fold (twelve lines pushed the thread below the screen, DEV-03)
+  const list = (xs: typeof acts, now = false) => `<ol class="develop-acts${now ? ' develop-acts-now' : ''}">${xs.map(a => `<li><time>${esc(hhmm(a.at))}</time><span>${esc(relPaths(a.text, t))}</span></li>`).join('')}</ol>`
+  const older = acts.length > ACTS_SHOWN + 1 ? acts.slice(0, -ACTS_SHOWN) : []
   const body = acts.length
-    ? `<ol class="develop-acts">${acts.map(a => `<li><time>${esc(hhmm(a.at))}</time><span>${esc(relPaths(a.text, t))}</span></li>`).join('')}</ol>`
+    ? `${older.length ? `<details class="develop-acts-more" data-fold="acts"><summary>${older.length} thao tác trước đó</summary>${list(older)}</details>` : ''}${list(older.length ? acts.slice(-ACTS_SHOWN) : acts, true)}`
     : empty(queued ? 'Runner sẽ nhận lượt này trong vài giây (nếu service runner đang chạy).' : 'Chưa có thao tác nào.')
   const hint = bg ? 'Workflow hay lệnh nền của Claude vẫn đang chạy, xong thì Claude tự báo kết quả. Muốn nói thêm thì gửi ở ô dưới, không cần dừng.'
     : 'Muốn nói thêm thì gửi ở ô dưới, không cần dừng: Claude đọc ngay sau bước đang chạy.'
@@ -143,23 +172,24 @@ const I_SEND = svg('<path d="M4 11.6 20 4l-7.6 16-2.1-6.3z"/><path d="M10.3 13.7
 const I_OK = svg('<path d="m5 12.5 4.5 4.5L19 7.5"/>')
 const I_MODE = `<span class="develop-mode-icon">${svg('<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>')}</span>`
 
-/** What sits under the reply box for each state: the two buttons explained, or what happens to a message now. */
-function composeNote(t: Task, state: ComposeState) {
-  if (state === 'reply') return `<ul class="develop-rules"><li><b>Gửi trao đổi:</b> Claude dùng mọi tool để phân tích, trả lời, không sửa file trong repo.</li>
-    <li><b>Duyệt và làm:</b> Claude sửa file ${t.isolated ? 'trong worktree riêng của task (tạo từ HEAD), chạy build hay test khi cần. Không commit, không push.' : 'thẳng trong working tree chính, chạy build hay test khi cần. Không push, chỉ commit khi bạn bảo.'}</li></ul>`
+/** What sits under the reply box while a turn is open or stopping: what happens to a message now. In `reply` there is none:
+ *  the two buttons say what they do, and "Duyệt và làm" explains itself where it is pressed (DEV-04, DEV-08). */
+function composeNote(_t: Task, state: ComposeState) {
+  if (state === 'reply' || state === 'cancel') return ''
   const now = state === 'waiting' ? 'Claude đọc tin ngay, việc chạy nền vẫn chạy tiếp.' : state === 'queued' ? 'Tin này đi cùng lượt sắp chạy.' : 'Claude đọc tin ngay sau bước đang chạy, không cần dừng.'
-  return state === 'cancel' ? '' : `<p class="develop-hint">${now} "Duyệt và làm" và đổi chế độ chạy mở lại khi lượt này xong.</p>`
+  return `<p class="develop-hint">${now} "Duyệt và làm" và đổi chế độ chạy mở lại khi lượt này xong.</p>`
 }
 const placeholder = (state: ComposeState) => `${state === 'reply' ? 'Trả lời Claude' : 'Nói thêm với Claude'}${ai.features.commands ? ', / để chạy lệnh hay skill' : ''}`
 
 /** The reply box at the foot of the thread: it stays on screen while the thread scrolls (owner 2026-11-09). The text
  *  grows with what is typed; images, the run mode and the two buttons sit on one bar under it. One form for every
  *  state, so chat.js only flips `data-state` as the turn moves on (the run mode and "Duyệt và làm" show only in
- *  `reply`); hidden while a turn is stopping, absent once the task is closed. */
+ *  `reply`); hidden while a turn is stopping, absent once the task is closed. "Duyệt và làm" lets Claude edit files, so it
+ *  is not a button beside Send: it opens a line saying what will happen, with the button in it (DEV-08, no script). */
 function composer(v: View, t: Task, state: ComposeState) {
-  const off = `<p class="develop-hint develop-compose-off" id="compose-off"${state === 'cancel' || state === 'closed' ? '' : ' hidden'}>${state === 'closed'
-    ? 'Task đã đóng. Bấm “Mở lại” ở phần Trạng thái để trao đổi tiếp.' : 'Đang dừng lượt này. Ô trả lời mở lại khi dừng xong.'}</p>`
-  if (state === 'closed') return off
+  if (state === 'closed') return `<div class="develop-compose-off" id="compose-off"><p class="develop-hint">Task đã đóng.</p>
+    <form method="post" action="/develop/task/${t.id}/status">${csrfField(v)}<button type="submit" name="to" value="awaiting" class="ghost">Mở lại để trao đổi tiếp</button></form></div>`
+  const off = `<p class="develop-hint develop-compose-off" id="compose-off"${state === 'cancel' ? '' : ' hidden'}>Đang dừng lượt này. Ô trả lời mở lại khi dừng xong.</p>`
   return `${off}<form class="develop-compose" method="post" action="/develop/task/${t.id}/send" enctype="multipart/form-data" data-state="${state}"${state === 'cancel' ? ' hidden' : ''}>${csrfField(v)}
     <button type="button" class="develop-newmsg" id="newmsg" hidden>Tin mới bên dưới</button>
     <div class="develop-compose-box"><div class="develop-compose-preview" id="compose-preview"></div>
@@ -168,7 +198,10 @@ function composer(v: View, t: Task, state: ComposeState) {
       <div class="develop-compose-bar">
         ${ai.features.images ? `<label class="develop-attach-btn" title="Đính kèm ảnh">${I_CLIP}<span>Ảnh</span><input type="file" name="images" accept="image/*" multiple data-max="${MAX_IMAGES}" data-preview="compose-preview" data-hint="compose-text"></label>` : ''}
         ${modeFields(t, v)}
-        <div class="develop-compose-btns"><button type="submit" name="mode" value="execute" class="ghost">${I_OK}Duyệt và làm</button><button type="submit" name="mode" value="discuss">${I_SEND}Gửi trao đổi</button></div>
+        <div class="develop-compose-btns"><details class="develop-confirm"><summary>${I_OK}Duyệt và làm</summary><div class="develop-confirm-body">
+          <p>Claude sẽ <b>sửa file</b> ${esc(repoName(t.repo))}: thẳng trong working tree chính, hoặc trong worktree riêng nếu bạn bật “Worktree riêng” ở Chế độ chạy. Chạy build hay test khi cần. Không push, chỉ commit khi bạn bảo.</p>
+          <button type="submit" name="mode" value="execute">${I_OK}Duyệt và làm</button></div></details>
+        <button type="submit" name="mode" value="discuss">${I_SEND}Gửi trao đổi</button></div>
       </div></div><p class="develop-compose-err" id="compose-err" role="status"></p></form>
     <div class="develop-compose-note" id="compose-note">${composeNote(t, state)}</div>`
 }
@@ -180,7 +213,9 @@ function typing(v: View, open: Turn | undefined, state: ComposeState) {
   const text = state === 'queued' ? 'Đang chờ runner nhận lượt' : state === 'cancel' ? 'Đang dừng'
     : state === 'waiting' ? 'Đang chờ việc chạy nền, xong sẽ báo ở đây' : last ? shortPaths(last.text) : 'Đang bắt đầu'
   const act = state === 'live' && !!last // a tool line ("$ git status") reads as code
-  return `<div class="msg develop-typing" id="typing" role="status"><div class="who"><span>Claude</span></div><p><span class="develop-dots" aria-hidden="true"><i></i><i></i><i></i></span><span${act ? ' class="develop-typing-act"' : ''}>${esc(text)}</span></p></div>`
+  // Stop where the owner is looking: the panel with the same button is at the top of the page (DEV-03)
+  const stop = state === 'cancel' ? '' : `<form method="post" action="/develop/task/${open.task_id}/cancel" class="develop-typing-stop">${csrfField(v)}<button type="submit" class="danger">${state === 'waiting' ? 'Dừng cả việc chạy nền' : 'Dừng'}</button></form>`
+  return `<div class="msg develop-typing" id="typing"><div class="who"><span>Claude</span>${stop}</div><p role="status"><span class="develop-dots" aria-hidden="true"><i></i><i></i><i></i></span><span${act ? ' class="develop-typing-act"' : ''}>${esc(text)}</span></p></div>`
 }
 
 /** The session's context in the Trạng thái panel (plan §12): tokens in it of the model's size, a bar that warns from
@@ -202,6 +237,13 @@ function contextBlock(v: View, t: Task, open: Turn | undefined) {
     ${btn && open ? '<p class="develop-hint">Compact được khi lượt đang chạy xong.</p>' : ''}</div>`
 }
 
+/** A panel that is one line on a phone and opens on a tap (a plain details, no script); from 60rem the CSS shows it whole
+ *  whatever `open` says. `line` (trusted HTML) is what the folded line carries; chat.js keeps it open when it swaps the panel
+ *  (data-fold). The body is a div of its own so the panel's spacing holds inside the details. */
+function fold(title: string, line: string, note: string, body: string, id: string, cls: string) {
+  return `<section class="panel develop-foldable ${cls}" id="${id}"><details class="develop-fold" data-fold="${id}"><summary class="panel-head"><h2>${esc(title)}</h2>${line}${note ? `<p class="note">${esc(note)}</p>` : ''}</summary><div class="develop-fold-body">${body}</div></details></section>`
+}
+
 /** The task page's pieces, for the page and for /live (chat.js swaps them in as they change). */
 function parts(v: View, t: Task) {
   const msgs = messages(v.db, t.id), ts = turns(v.db, t.id), open = openTurn(v.db, t.id), state = composeState(t, open)
@@ -219,23 +261,34 @@ function parts(v: View, t: Task) {
   const dis = open ? ' disabled' : ''
   const close = `<form method="post" action="/develop/task/${t.id}/status" class="develop-status-form">${csrfField(v)}<div class="inline">${closed
     ? `<button type="submit" name="to" value="awaiting" class="ghost"${dis}>Mở lại</button>`
-    : `<button type="submit" name="to" value="done" class="ghost"${dis}>Đánh dấu xong</button><button type="submit" name="to" value="cancelled" class="ghost"${dis}>Huỷ task</button>`}</div>
+    : `<button type="submit" name="to" value="done" class="ghost"${dis}>Đánh dấu xong</button><button type="submit" name="to" value="cancelled" class="danger"${dis}>Huỷ task</button>`}</div>
     ${open ? '<p class="develop-hint">Dừng lượt đang chạy trước khi đổi trạng thái.</p>' : ''}</form>`
   // after an approved turn: build what it changed and install it (plan §18); the build page holds the device and the log
   const app = ENABLED.has('build') && (t.status === 'review' || t.status === 'done') && !open ? APPS.find(a => a.key === t.repo && a.repo && a.gradle) : undefined
   const buildRow = app ? `<div class="develop-build">${buildForm(v, app, t.id)}</div>` : ''
-  const sum = section('Trạng thái', `<div class="develop-sum-top">${pill(TONE[t.status], STATUS_LABEL[t.status])}<span class="develop-hint">cập nhật ${esc(ago(t.updated_at, v.now))}</span></div>
-    <div class="develop-figs"><div><span class="label">Chi phí</span><span class="big">${usd(t.cost_usd)}</span></div><div><span class="label">Lượt Claude</span><span class="big">${ts.length}</span></div></div>
+  const bad = failure(v, t)
+  const share = ai.features.context ? contextShare(t) : null
+  // the folded line on a phone: where the task stands, what it cost, how full its context is (DEV-02)
+  const line = `<span class="develop-sum-line"><span class="develop-sr">Trạng thái: </span>${pill(TONE[t.status], STATUS_LABEL[t.status])}${bad != null ? FAILED : ''}<b>#${t.id}</b><span>${usd(t.cost_usd, 2)}</span>${share != null ? `<span class="${share >= CONTEXT_WARN ? 'warn-t' : 'muted'}">Context ${Math.round(share * 100)}%</span>` : ''}</span>`
+  const sum = fold('Trạng thái', line, '', `<div class="develop-sum-top">${pill(TONE[t.status], STATUS_LABEL[t.status])}${bad != null ? FAILED : ''}<span class="develop-hint">cập nhật ${esc(ago(t.updated_at, v.now))}</span></div>
+    ${bad != null ? `<p class="develop-hint">Lượt gần nhất lỗi: ${esc(cut(bad, 200))}. Gửi một tin để thử lại.</p>` : ''}
+    <div class="develop-figs"><div><span class="label">Chi phí</span><span class="big">${usd(t.cost_usd, 2)}</span></div><div><span class="label">Lượt Claude</span><span class="big">${ts.length}</span></div></div>
     ${contextBlock(v, t, open)}
     ${usageLine(v.slot('usage'), v.now)}
     <dl class="kv"><div><dt>Repo</dt><dd>${esc(repoName(t.repo))}</dd></div><div><dt>Chế độ</dt><dd>${esc(modeLabel(t, resolvedModels(v.db)))}</dd></div>${lastModel ? `<div><dt>Model lượt gần nhất</dt><dd title="${esc(lastModel)}">${esc(modelName(lastModel))}</dd></div>` : ''}${t.jira_key ? `<div><dt>Jira</dt><dd><span class="tag">${esc(t.jira_key)}</span></dd></div>` : ''}
-    <div><dt>Tạo</dt><dd>${esc(ago(t.created_at, v.now))}</dd></div></dl>${buildRow}${wt}${close}`, '', 'status', { cls: 'develop-sum' })
+    <div><dt>Tạo</dt><dd>${esc(ago(t.created_at, v.now))}</dd></div></dl>${buildRow}${wt}${close}`, 'status', 'develop-sum')
 
   const done = st.filter(s => s.done).length
-  const stepsPanel = st.length ? section('Các bước', `${progress(st)}<ul class="develop-checks">${st.map(s => `<li${s.done ? ' class="develop-check-done"' : ''}><span class="develop-box" role="img" aria-label="${s.done ? 'Xong' : 'Chưa xong'}"></span><span>${esc(s.text)}</span></li>`).join('')}</ul>`,
-    `${done}/${st.length} xong, theo tin mới nhất của Claude`, 'steps', { cls: 'develop-steps' }) : ''
+  // the text is Markdown as Claude wrote it (inline() escapes). A long step shows two lines and opens on a tap: the panel
+  // stays short on a phone and the whole step is still there
+  const stepText = (s: { text: string }) => s.text.length > STEP_LONG ? `<details class="develop-step"><summary>${inline(s.text)}</summary></details>` : `<span>${inline(s.text)}</span>`
+  const stepsPanel = st.length ? fold('Các bước', '', `${done}/${st.length} xong`, `${progress(st)}<p class="develop-hint">Theo tin mới nhất của Claude.</p><ul class="develop-checks">${st.map(s => `<li${s.done ? ' class="develop-check-done"' : ''}><span class="develop-box" role="img" aria-label="${s.done ? 'Xong' : 'Chưa xong'}"></span>${stepText(s)}</li>`).join('')}</ul>`,
+    'steps', 'develop-steps') : ''
 
-  const msg = (m: (typeof msgs)[number], i: number) => message(m, v.now, files.filter(f => f.message_id === m.id), i === msgs.length - 1)
+  // #latest is the newest message that is not the hub's own note: a diff or a compact notice follows nearly every turn, and a
+  // link to the task has to land on what Claude said (DEV-01); a thread of notes only still ends on its last line
+  const latest = msgs.findLastIndex(m => m.who !== 'system'), at = latest < 0 ? msgs.length - 1 : latest
+  const msg = (m: (typeof msgs)[number], i: number) => message(m, v.now, files.filter(f => f.message_id === m.id), i === at)
   return { t, msgs, msg, open, state, sum, stepsPanel, live: open ? liveSection(v, t, open) : '', typing: typing(v, open, state) }
 }
 
@@ -248,10 +301,23 @@ function taskPage(v: View, t: Task) {
   const p = parts(v, t)
   // role=log: a screen reader reads new messages out as chat.js adds them; data-v-*: what the panels are, for /live
   const v0 = versions(p)
-  const thread = section('Trao đổi', `<div class="develop-msgs" role="log" data-task="${t.id}" data-after="${lastId(p.msgs)}" data-v-typing="${v0.typing}" data-v-live="${v0.live}" data-v-status="${v0.status}" data-v-steps="${v0.steps}">${p.msgs.map(p.msg).join('') || empty('Chưa có tin nào.')}</div>${p.typing}${composer(v, t, p.state)}${pasteScript}${chatScript}`,
+  const thread = section('Trao đổi', `${p.state === 'closed' ? '' : '<a class="develop-skip" href="#compose-text">Tới ô trả lời</a>'}<div class="develop-msgs" role="log" data-task="${t.id}" data-after="${lastId(p.msgs)}" data-v-typing="${v0.typing}" data-v-live="${v0.live}" data-v-status="${v0.status}" data-v-steps="${v0.steps}">${p.msgs.map(p.msg).join('') || empty('Chưa có tin nào.')}</div>${p.typing}${composer(v, t, p.state)}${pasteScript}${chatScript}`,
     p.msgs.length ? `${p.msgs.length} tin` : '', 'thread', { cls: 'develop-thread' })
   // two wrappers: main and side columns from 60rem; below that they dissolve (display: contents) and `order` sets the phone sequence
   return board(`<div class="develop-task"><div class="develop-task-main">${p.live}${thread}</div><div class="develop-task-side">${p.sum}${p.stepsPanel}</div></div>`)
+}
+
+/** "Tìm" without caring for tone marks or case: "chi phi" finds "Chi phí" (the owner types on a phone keyboard). */
+const plainText = (x: string) => x.normalize('NFD').replace(/\p{M}/gu, '').replace(/đ/gi, 'd').toLowerCase()
+
+/** Every task, newest first, with a search box (S6): the board lists only the last 14 days of finished work, and an older task had no way back. */
+function allPage(v: View, q: string) {
+  const all = listTasks(v.db), needle = plainText(q.replace(/^#/, '').trim())
+  const hit = needle ? all.filter(t => String(t.id) === needle || plainText(`${t.title} ${t.jira_key ?? ''}`).includes(needle)) : all
+  const form = `<form class="develop-search" method="get" action="/develop/all" role="search"><label class="develop-sr" for="q">Tìm task</label>
+    <input type="text" id="q" name="q" inputmode="search" value="${esc(q)}" placeholder="Số task hay chữ trong tiêu đề" autocomplete="off" enterkeyhint="search"><button type="submit">Tìm</button></form>`
+  const list = hit.length ? `<ul class="develop-cards develop-rows develop-rows-all">${hit.map(t => row(v, t, true)).join('')}</ul>` : empty(needle ? `Không có task nào khớp “${cut(q, 40)}”.` : 'Chưa có task nào.')
+  return board(section('Tất cả task', `${form}${list}`, needle ? `${hit.length} trên ${all.length} task` : `${all.length} task`, '', { span: 'all', cls: 'develop-all', act: '<a href="/develop">Về bảng task</a>' }))
 }
 
 function intParam(req: Req) { const id = Number(req.params.id); return Number.isInteger(id) && id > 0 ? id : null }
@@ -307,10 +373,34 @@ const CSS = String.raw`
 .develop-cards { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-sm); grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr)) }
 .develop-cards > li { min-width: 0; display: grid }
 .develop-lane-empty { margin: 0; padding: var(--space-md); border-radius: var(--radius-card); box-shadow: inset 0 0 0 1px var(--rule-2); color: var(--muted); font-size: var(--text-sm) }
+/* two lanes (nobody working) or three: the lane that waits for the owner is the widest, its cards side by side when there is room */
 @media (min-width: 48rem) {
-  .develop-lanes { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--gap) }
+  .develop-lanes { gap: var(--gap) }
+  .develop-lanes-2 { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr) }
+  .develop-lanes-3 { grid-template-columns: repeat(3, minmax(0, 1fr)) }
   .develop-cards { grid-template-columns: minmax(0, 1fr) }
+  .develop-lanes-2 > .develop-lane:first-child .develop-cards { grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr)) }
 }
+.develop-top p { margin: 0 }
+/* finished tasks: rows on one surface, a title line and a small line under it (DEV-09) */
+.develop-cards.develop-rows { grid-template-columns: minmax(0, 1fr); gap: 0; padding: var(--space-3xs) var(--space-2xs); background: var(--paper-2); border: 1px solid var(--rule); border-radius: var(--radius-card); box-shadow: var(--shadow-card) }
+.develop-rows > li + li { border-top: 1px solid var(--rule) }
+.develop-row { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: var(--space-sm); row-gap: var(--space-3xs); align-content: center; min-height: 3.25rem; padding: var(--space-xs) var(--space-sm);
+  border-radius: var(--radius-inner); color: var(--ink); text-decoration: none }
+.develop-row strong { font-weight: 500; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.develop-row-meta { grid-column: 2; min-width: 0; color: var(--muted); font-size: var(--text-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+@media (hover: hover) { .develop-row:hover { background: var(--paper-3) } }
+.develop-row:focus-visible { outline-offset: -2px }
+.develop-more { margin: 0; font-size: var(--text-sm) }
+.develop-more a { display: inline-flex; align-items: center; min-height: 32px; font-weight: 500 }
+@media (pointer: coarse) { .develop-more a { min-height: 44px } }
+/* what Claude last said: two lines under the title */
+.develop-card-ask { color: var(--ink-2); font-size: var(--text-sm); line-height: 1.4; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden }
+.develop-age.is-late { color: var(--warn); font-weight: 600 }
+/* the all-tasks page */
+.develop-search { display: flex; gap: var(--space-xs) }
+.develop-search input { flex: 1 1 auto; min-width: 0 }
+.develop-all { max-width: 64rem }
 
 .develop-card { display: flex; flex-direction: column; gap: var(--space-xs); color: var(--ink) }
 .develop-card:focus-visible { border-radius: var(--radius-card) }
@@ -362,10 +452,13 @@ const CSS = String.raw`
 .develop-mode-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: var(--space-sm) }
 .develop-mode-fields > label:not(.develop-check) { display: grid; gap: var(--space-xs); min-width: 0 }
 .develop-mode-fields > .develop-check { grid-column: 1 / -1 }
-.develop-mode-tag { font-size: var(--text-xs); color: var(--muted) }
 /* images: a file picker (camera or gallery on a phone), thumbnails under the message that open the stored copy */
 .develop-attach, .develop-f-images { display: grid; gap: var(--space-xs); min-width: 0 }
 .develop-attach input, .develop-f-images input { font: inherit; font-size: var(--text-sm); color: var(--ink-2); max-width: 100% }
+/* the browser's own "Choose files" button, drawn like the hub's ghost button */
+.develop-f-images input::file-selector-button { font: inherit; font-weight: 600; min-height: 36px; margin-right: var(--space-sm); padding: 0 var(--space-md); border: 0; border-radius: var(--radius-inner);
+  background: var(--raised); color: var(--ink); box-shadow: inset 0 0 0 1px var(--control); cursor: pointer }
+@media (pointer: coarse) { .develop-f-images input::file-selector-button { min-height: 44px } }
 .develop-imgs { display: flex; flex-wrap: wrap; gap: var(--space-2xs); margin-top: var(--space-xs) }
 .develop-imgs img { display: block; width: 6.5rem; height: 6.5rem; object-fit: cover; border-radius: var(--radius-inner) }
 /* images pasted, dropped or picked, before sending (paste.js): each thumbnail is a button that takes it out */
@@ -391,10 +484,13 @@ const CSS = String.raw`
 .develop-how b { font-size: var(--text-md) }
 .develop-how > li > span { color: var(--ink-2) }
 
-/* the task page: one column on a phone (live turn, status, steps, thread with the composer last), two from 60rem */
-.develop-task { grid-column: 1 / -1; display: grid; gap: var(--gap); grid-template-columns: minmax(0, 1fr); align-items: start; min-width: 0 }
+/* the task page. A phone: a column with the status line first (it sticks under the top bar), then the steps line, the live turn,
+   the thread with the composer last. 40rem: one grid column. 48rem: two. 60rem: main and side columns, the side one sticky */
+.develop-task { grid-column: 1 / -1; display: flex; flex-direction: column; gap: var(--gap); min-width: 0 }
 .develop-task-main, .develop-task-side { display: contents }
-.develop-live { order: 1 } .develop-sum { order: 2 } .develop-steps { order: 3 } .develop-thread { order: 4 }
+.develop-sum { order: 1 } .develop-steps { order: 2 } .develop-live { order: 3 } .develop-thread { order: 4 }
+@media (max-width: 39.99rem) { .develop-sum:has(> details:not([open])) { position: sticky; top: calc(var(--bar-h) + env(safe-area-inset-top)); z-index: 4 } }
+@media (min-width: 40rem) { .develop-task { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start } }
 @media (min-width: 48rem) and (max-width: 59.99rem) {
   .develop-task { grid-template-columns: repeat(2, minmax(0, 1fr)) }
   .develop-live, .develop-thread, .develop-sum:only-child { grid-column: 1 / -1 }
@@ -409,6 +505,25 @@ const CSS = String.raw`
 }
 @media (min-width: 120rem) { .develop-task { grid-template-columns: minmax(0, 1fr) 28rem } }
 
+/* Trạng thái and Các bước: one line on a phone that opens on a tap; whole panels from 60rem (the summary is then only the heading) */
+.develop-fold > summary { min-height: 44px; align-items: center; color: var(--ink) }
+.develop-fold > summary h2 { font-size: var(--text-md) }
+.develop-fold-body { display: grid; gap: var(--space-sm); min-width: 0 }
+.develop-sum-line { display: flex; align-items: center; gap: var(--space-xs); flex: 1 1 0; min-width: 0; overflow: hidden; white-space: nowrap; font-size: var(--text-sm); font-variant-numeric: tabular-nums }
+.develop-sum-line b { font-weight: 600 }
+@media (max-width: 59.99rem) {
+  .develop-sum .develop-fold > summary h2 { display: none }
+  .develop-foldable { padding-block: var(--space-3xs) }
+  .develop-foldable:has(> details[open]) { padding-block: var(--space-sm) }
+}
+@media (min-width: 60rem) { .develop-sum-line { display: none } }
+/* shown whole only where the browser can: without ::details-content a closed details would hide its body and the summary must stay pressable */
+@media (min-width: 60rem) { @supports selector(::details-content) {
+  .develop-fold > summary { min-height: 0; pointer-events: none; cursor: default; margin-bottom: var(--space-sm) }
+  .develop-fold > summary::before { display: none }
+  .develop-fold::details-content { content-visibility: visible }
+} }
+
 .develop-live { box-shadow: inset 0 0 0 1.5px var(--accent) }
 .develop-live.is-queued { box-shadow: inset 0 0 0 1.5px var(--rule-2) }
 .develop-live .panel-head { align-items: center }
@@ -417,10 +532,15 @@ const CSS = String.raw`
 .develop-acts { list-style: none; margin: 0; padding: 0; display: grid; font-size: var(--text-sm) }
 .develop-acts > li { display: grid; grid-template-columns: 3.25rem minmax(0, 1fr); gap: var(--space-sm); padding: var(--space-xs) 0; border-top: 1px solid var(--rule); color: var(--ink-2) }
 .develop-acts > li:first-child { border-top: 0; padding-top: 0 }
-.develop-acts > li:last-child { color: var(--ink); font-weight: 600 }
+.develop-acts-now > li:last-child { color: var(--ink); font-weight: 600 }
+.develop-acts-more { margin-bottom: var(--space-xs) }
+.develop-acts-more > summary { min-height: 32px; margin: 0 }
+.develop-acts-more[open] > summary { margin-bottom: var(--space-xs) }
 .develop-acts time { color: var(--muted); font-variant-numeric: tabular-nums; font-weight: 400 }
 .develop-acts span { font-family: var(--mono); font-size: var(--text-xs); line-height: 1.6; overflow-wrap: anywhere }
 
+/* a thread is read in a column: on a very wide screen it stays 60rem and centred, so the owner's bubble is not 1000 px from Claude's (S11) */
+.develop-msgs, .develop-compose-box, .develop-compose-err, .develop-compose-note, div.develop-compose-off { max-width: 60rem; margin-inline: auto; width: 100% }
 .develop-msgs { display: grid; gap: var(--space-sm); min-width: 0 }
 .develop-msgs .msg { min-width: 0; max-width: min(75ch, 92%) }
 .develop-msgs .msg:not(.me) { justify-self: start }
@@ -432,9 +552,20 @@ const CSS = String.raw`
 .develop-sys .develop-sys-pre { font-family: var(--mono); font-size: var(--text-xs); line-height: 1.6 }
 /* the composer (owner 2026-11-09): stays at the foot of the screen while the thread scrolls (above the dock on a phone),
    on the panel's own colour so the messages pass under it; one rounded box holds the text, the images and a button bar */
+.develop-thread { --pad: var(--space-md); position: relative }
+@media (min-width: 40rem) { .develop-thread { --pad: var(--space-lg) } }
 .develop-compose { position: sticky; bottom: calc(var(--dock-h) + env(safe-area-inset-bottom)); z-index: 5; display: block;
-  margin: 0 calc(-1 * var(--space-md)); padding: var(--space-sm) var(--space-md); background: var(--paper-2); box-shadow: 0 -1px 0 var(--rule) }
-@media (min-width: 40rem) { .develop-compose { bottom: 0; margin: 0 calc(-1 * var(--space-lg)); padding: var(--space-sm) var(--space-lg) max(var(--space-sm), env(safe-area-inset-bottom)) } }
+  margin: 0 calc(-1 * var(--pad)); padding: var(--space-sm) max(var(--pad), var(--space-sm)); background: var(--paper-2); box-shadow: 0 -1px 0 var(--rule) }
+@media (min-width: 40rem) { .develop-compose { bottom: 0; padding-bottom: max(var(--space-sm), env(safe-area-inset-bottom)) } }
+/* a phone: the thread runs edge to edge (the bubbles had 264 px of text), and the keyboard takes the dock's place while typing */
+@media (max-width: 39.99rem) {
+  .develop-thread { --pad: var(--space-2xs); padding-inline: var(--pad); margin-inline: calc(-1 * var(--gutter)); border-inline: 0; border-radius: 0 }
+  .develop-thread > .panel-head { padding-inline: var(--space-sm) }
+  .develop-msgs .msg { max-width: 100%; padding: var(--space-sm) }
+  .develop-msgs .md pre { white-space: pre-wrap; overflow-wrap: anywhere }
+  body:has(.develop-compose textarea:focus) .dock { display: none }
+  body:has(.develop-compose textarea:focus) .develop-compose { bottom: 0 }
+}
 /* on the box, not the form: the "new messages" button sits above the form and must not be clipped */
 @media (max-width: 39.99rem) { .develop-compose-box { max-height: calc(100dvh - var(--bar-h) - var(--dock-h) - 2 * var(--space-sm) - env(safe-area-inset-top) - env(safe-area-inset-bottom)); overflow-y: auto } }
 .develop-compose-box { display: grid; background: var(--raised); border-radius: var(--radius-card); box-shadow: inset 0 0 0 1px var(--rule-2), var(--shadow-card);
@@ -481,33 +612,54 @@ const CSS = String.raw`
 .develop-compose .develop-mode[open] > summary { margin-bottom: var(--space-xs) }
 /* the box never outgrows the screen: open, the run mode scrolls inside it (a 360x740 phone, review 2026-11-09) */
 .develop-compose .develop-mode[open] .develop-mode-fields { max-height: 35dvh; overflow-y: auto; overscroll-behavior: contain }
-.develop-compose-btns { display: flex; gap: var(--space-xs); margin-left: auto }
-.develop-compose-btns button { min-height: 40px; padding: 0 var(--space-md) 0 var(--space-sm) }
+.develop-compose-btns { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-xs); margin-left: auto; min-width: 0 }
+.develop-compose-btns:has(.develop-confirm[open]) { flex-basis: 100% }
+.develop-compose-btns > button, .develop-confirm > summary { min-height: 40px; padding: 0 var(--space-md) 0 var(--space-sm) }
 .develop-compose-btns svg { width: 18px; height: 18px; flex-shrink: 0 }
-/* a phone: images and the run mode on one row, the two buttons on the next, half and half */
+/* "Duyệt và làm" lets Claude edit files: a plain details beside Send, whose open part says what will happen and holds the real button */
+.develop-confirm { min-width: 0 }
+.develop-confirm > summary { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-xs); font-size: var(--text-sm); font-weight: 600; color: var(--ink);
+  background: var(--raised); box-shadow: inset 0 0 0 1px var(--control), var(--shadow-card); border-radius: var(--radius-inner); white-space: nowrap }
+.develop-confirm > summary::before { display: none }
+@media (hover: hover) { .develop-confirm > summary:hover { background: var(--paper-3) } }
+.develop-confirm[open] { flex-basis: 100% }
+.develop-confirm-body { display: grid; gap: var(--space-sm); justify-items: start; padding: var(--space-sm) var(--space-md); border-radius: var(--radius-inner); background: var(--warn-bg) }
+.develop-confirm-body p { margin: 0; font-size: var(--text-sm); color: var(--ink) }
+/* a phone: images and the run mode on one row, the buttons on the next, half and half */
 @media (max-width: 39.99rem) {
   .develop-compose-bar { display: grid; grid-template-columns: auto minmax(0, 1fr) }
   .develop-compose .develop-mode[open], .develop-compose-btns { grid-column: 1 / -1 }
-  .develop-compose-btns { display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); margin-left: 0 }
-  .develop-compose-btns button { justify-self: stretch; min-width: 0; padding: 0 var(--space-sm) }
+  .develop-compose-btns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin-left: 0 }
+  .develop-compose-btns > button { justify-self: stretch; min-width: 0; padding: 0 var(--space-sm) }
+  .develop-confirm > summary { display: flex; padding: 0 var(--space-sm) }
+  .develop-confirm[open], .develop-compose-btns:has(.develop-confirm[open]) > button, .develop-compose:not([data-state="reply"]) .develop-compose-btns > button { grid-column: 1 / -1 }
+}
+@media (pointer: coarse) {
+  .develop-compose-btns > button, .develop-confirm > summary, .develop-attach-btn, .develop-compose .develop-mode > summary { min-height: 44px }
 }
 .develop-compose-note { padding-top: var(--space-xs) }
 .develop-compose[hidden], .develop-newmsg[hidden] { display: none }
+.develop-compose-note:empty { display: none }
 /* the run mode and "Duyệt và làm" are for a new turn only; while one is open the box just adds to it */
-.develop-compose:not([data-state="reply"]) :is(.develop-mode, button[value="execute"]) { display: none }
+.develop-compose:not([data-state="reply"]) :is(.develop-mode, .develop-confirm) { display: none }
 .develop-compose.is-sending .develop-compose-box { opacity: 0.7 }
 .develop-compose-err { color: var(--bad); font-size: var(--text-sm); padding: var(--space-2xs) var(--space-xs) 0 }
 .develop-compose-err:empty { padding: 0 }
 /* "new messages below": rides on top of the sticky box while the owner reads further up */
 .develop-newmsg { position: absolute; left: 50%; top: 0; transform: translate(-50%, calc(-100% - var(--space-xs))); min-height: 36px; padding: 0 var(--space-md);
-  box-shadow: 0 2px 10px oklch(18% 0.02 300 / 0.18) }
+  box-shadow: var(--shadow-raised) }
 /* Claude at work, at the foot of the thread */
 .develop-typing { justify-self: start; max-width: min(75ch, 92%); min-width: 0 }
 .develop-typing p { display: flex; align-items: center; gap: var(--space-sm); margin: 0; color: var(--ink-2); min-width: 0 }
+.develop-typing .who { display: flex; align-items: center; gap: var(--space-sm) }
+.develop-typing-stop { margin-left: auto }
+.develop-typing-stop button { min-height: 28px; padding: 0 var(--space-sm); font-size: var(--text-xs) }
 .develop-typing p > span:last-child { font-size: var(--text-sm); overflow-wrap: anywhere; min-width: 0 }
 .develop-typing .develop-typing-act { font-family: var(--mono); font-size: var(--text-xs) }
 .develop-dots { display: inline-flex; gap: 4px; flex-shrink: 0 }
 .develop-dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); animation: develop-dot 1.2s ease-in-out infinite }
+/* chat.js: the poll cannot reach the hub, so the dots stop (the words say why) */
+.develop-typing.is-lost .develop-dots i { animation: none; opacity: 0.3 }
 .develop-dots i:nth-child(2) { animation-delay: 0.15s } .develop-dots i:nth-child(3) { animation-delay: 0.3s }
 @keyframes develop-dot { 0%, 80%, 100% { opacity: 0.25; transform: none } 40% { opacity: 1; transform: translateY(-3px) } }
 @media (prefers-reduced-motion: reduce) { .develop-dots i { animation: none; opacity: 0.6 } }
@@ -516,9 +668,25 @@ const CSS = String.raw`
   box-shadow: inset 0 0 0 1px var(--rule-2) }
 @media (hover: hover) { .develop-copy:hover { background: var(--paper-3); color: var(--ink) } }
 .develop-compose-off { padding-top: var(--space-sm); border-top: 1px solid var(--rule) }
-/* #latest under the sticky top bar (two rows from 40rem until the tabs join the brand row at 60rem) */
-.develop-msgs > #latest { scroll-margin-top: calc(var(--bar-h) + env(safe-area-inset-top) + var(--space-lg)) }
-@media (min-width: 40rem) and (max-width: 59.99rem) { .develop-msgs > #latest { scroll-margin-top: calc(var(--bar-h) + 3rem + var(--space-lg)) } }
+div.develop-compose-off { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs) var(--space-md) }
+div.develop-compose-off p { margin: 0 }
+@media print { .develop-compose, .develop-compose-note, .develop-skip, .develop-newmsg { display: none } }
+.develop-skip { position: absolute; left: var(--space-md); top: var(--space-xs); z-index: 6; padding: var(--space-xs) var(--space-md); border-radius: var(--radius-inner); background: var(--accent-fill); color: var(--accent-ink); font-weight: 600 }
+.develop-skip:not(:focus) { width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
+/* the sender's label sits on the accent tint: muted grey was 4.39:1 there in dark mode (DEV-17) */
+.develop-msgs .msg.me .who { color: var(--ink-2) }
+/* the table runs to the bubble's edges (its padding is the bubble's) */
+.develop-msgs .md .scroll { margin-inline: calc(-1 * var(--space-md)); padding-inline: var(--space-md) }
+@media (max-width: 39.99rem) { .develop-msgs .md .scroll { margin-inline: calc(-1 * var(--space-sm)); padding-inline: var(--space-sm) } }
+/* a wide table in a reply scrolls sideways: a shade at the edge that still has columns says so (DEV-05) */
+.develop-msgs .md .scroll { background:
+  linear-gradient(to right, var(--paper-3) 30%, transparent) left / 2rem 100% local no-repeat,
+  linear-gradient(to left, var(--paper-3) 30%, transparent) right / 2rem 100% local no-repeat,
+  radial-gradient(farthest-side at 0 50%, color-mix(in oklab, var(--ink) 22%, transparent), transparent) left / 0.6rem 100% scroll no-repeat,
+  radial-gradient(farthest-side at 100% 50%, color-mix(in oklab, var(--ink) 22%, transparent), transparent) right / 0.6rem 100% scroll no-repeat }
+/* #latest, and any message chat.js scrolls to: html's scroll-padding-top already clears the top bar (core/style.ts); on a phone the sticky status line is under it too */
+.develop-msgs > :is(#latest, .msg) { scroll-margin-top: var(--space-xs) }
+@media (max-width: 39.99rem) { .develop-msgs > :is(#latest, .msg) { scroll-margin-top: calc(3.5rem + var(--space-xs)) } }
 .develop-rules { margin: 0; padding: 0 0 0 var(--space-md); display: grid; gap: var(--space-2xs); color: var(--muted); font-size: var(--text-sm) }
 .develop-rules b { color: var(--ink-2); font-weight: 600 }
 
@@ -548,9 +716,15 @@ const CSS = String.raw`
 .develop-checks > li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-sm); align-items: start; padding: var(--space-xs) 0; border-top: 1px solid var(--rule); overflow-wrap: anywhere }
 .develop-checks > li:first-child { border-top: 0 }
 .develop-box { position: relative; width: 18px; height: 18px; margin-top: var(--space-3xs); border-radius: 5px; box-shadow: inset 0 0 0 1.5px var(--rule-2); flex-shrink: 0 }
+/* a long step: two lines, the whole of it on a tap (a plain details, no script) */
+.develop-step > summary { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; min-height: 0; font: inherit; color: inherit }
+.develop-step > summary::before { display: none }
+.develop-step[open] > summary { display: block; margin-bottom: 0 }
 .develop-check-done { color: var(--muted) }
 .develop-check-done .develop-box { background: var(--accent); box-shadow: none }
 .develop-check-done .develop-box::after { content: ""; position: absolute; left: 6px; top: 2.5px; width: 5px; height: 10px; border: solid var(--accent-ink); border-width: 0 2px 2px 0; transform: rotate(45deg) }
+/* touch sizes, last: a rule above with the same specificity would win over a block placed before it */
+@media (pointer: coarse) { .develop-copy, .develop-typing-stop button, .develop-acts-more > summary { min-height: 44px } }
 `
 
 export const develop: Module = {
@@ -560,12 +734,15 @@ export const develop: Module = {
   init: initStore,
 
   panel(_s, v) {
-    return boardHead('Bảng task', 'Bạn giao, Claude trao đổi, bạn duyệt thì Claude làm.', `${ENABLED.has('build') ? '<a class="btn ghost" href="/develop/build">Build và cài</a> ' : ''}<a class="btn" href="/develop/new">+ Task mới</a>`) + usageLine(v.slot('usage'), v.now) + lanes(v)
+    // no title row: "Bảng task" and its sentence took 100 px before the first card (DEV-10); one line says who is busy, the buttons at its end
+    const busy = listTasks(v.db).filter(t => t.status === 'discussing' || t.status === 'working').length
+    return `<div class="board-head develop-top"><h2 class="develop-sr">Bảng task</h2><p>${busy ? `Claude đang làm ${busy} task` : 'Claude đang rảnh'}</p>
+      <span class="act">${ENABLED.has('build') ? '<a class="btn ghost" href="/develop/build">Build và cài</a> ' : ''}<a class="btn" href="/develop/new">+ Task mới</a></span></div>${usageLine(v.slot('usage'), v.now)}${lanes(v)}`
   },
 
   waiting(_s, v): Waiting[] {
     return listTasks(v.db).filter(t => t.status === 'awaiting' || t.status === 'review')
-      .map(t => ({ text: `#${t.id} ${cut(t.title, 70)}`, sub: `${STATUS_LABEL[t.status]}, ${repoName(t.repo)}`, at: t.updated_at, href: `/develop/task/${t.id}#latest` }))
+      .map(t => ({ text: `#${t.id} ${cut(t.title, 70)}`, sub: `${STATUS_LABEL[t.status]}, ${repoName(t.repo)}${failure(v, t) ? ', lượt vừa rồi lỗi' : ''}`, at: t.updated_at, href: `/develop/task/${t.id}#latest` }))
   },
 
   alerts(_s, v): Alert[] {
@@ -581,8 +758,9 @@ export const develop: Module = {
       // current instead. Only a stopping turn (no box) reloads itself
       // without JavaScript, a page with a turn open still reloads every minute (noscript)
       const st = composeState(t, openTurn(v.db, t.id))
-      return { title: `#${t.id} ${t.title}`, body: taskPage(v, t), noRefresh: true, noscriptRefresh: st !== 'reply' && st !== 'closed' }
+      return { title: `#${t.id} ${t.title}`, body: taskPage(v, t), noRefresh: true, live: true, noscriptRefresh: st !== 'reply' && st !== 'closed' }
     } },
+    { method: 'GET', path: '/develop/all', handle: (req, v): Res => ({ title: 'Tất cả task', body: allPage(v, (req.query.get('q') ?? '').slice(0, 100)), noRefresh: true }) },
     { method: 'GET', path: '/develop/new', handle: (req, v): Res => {
       const jira = req.query.get('jira') ?? ''
       return { title: 'Task mới', body: newPage(newForm(v, { title: req.query.get('title') ?? '', body: req.query.get('body') ?? '', repo: req.query.get('repo') ?? '', jira }), jira ? `từ Jira ${jira}` : ''), noRefresh: true }
@@ -672,7 +850,8 @@ export const develop: Module = {
       if (id && getTask(v.db, id) && ['done', 'cancelled', 'awaiting'].includes(to) && !openTurn(v.db, id)) {
         setStatus(v.db, id, to); addMessage(v.db, id, 'system', `Owner chuyển trạng thái: ${STATUS_LABEL[to]}.`)
       }
-      return { redirect: `/develop/task/${id ?? ''}#latest` }
+      // closing lands on the status it just changed (a link ending in #latest would scroll away from the button pressed); reopening goes back to the talk
+      return { redirect: `/develop/task/${id ?? ''}${to === 'awaiting' ? '#latest' : '#status'}` }
     } },
   ],
 }

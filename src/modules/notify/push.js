@@ -18,7 +18,19 @@
     // a subscription made with another key (data/vapid.json was made again) cannot get the hub's pushes
     const ours = s => { const k = s?.options.applicationServerKey; return !!k && k.byteLength === key.length && new Uint8Array(k).every((x, i) => x === key[i]) }
     const current = async () => { const reg = await navigator.serviceWorker.getRegistration('/'); return reg ? reg.pushManager.getSubscription() : null }
-    const save = s => { const j = s.toJSON(); return post('/ops/notify/subscribe', { endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth }) }
+    // the hub answers with this device's id: its line in "Máy đã bật" (data-device) gets "(máy này)"
+    const mark = id => {
+      const li = [...document.querySelectorAll('li[data-device]')].find(x => x.dataset.device === String(id))
+      if (!li || li.querySelector('[data-me]')) return
+      const me = document.createElement('span')
+      me.className = 'muted'; me.dataset.me = ''; me.textContent = ' (máy này)'
+      li.querySelector('b')?.after(me)
+    }
+    const save = async s => {
+      const j = s.toJSON(), r = await post('/ops/notify/subscribe', { endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth })
+      if (r.ok) mark(r.id)
+      return r
+    }
 
     if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
       say.textContent = 'Trình duyệt này không nhận được thông báo đẩy. Mở hub bằng Chrome, qua địa chỉ https của hub.'

@@ -8,10 +8,11 @@ import { readFileSync } from 'node:fs'
 import { hostname } from 'node:os'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
-import { ago, board, clock, cut, empty, esc, pill, section } from '../../core/html.ts'
+import { ago, board, clock, cut, ddmm, empty, esc, pill, section } from '../../core/html.ts'
 import { log } from '../../core/log.ts'
+import { plain } from '../../core/md.ts'
 import type { Module, Req, Res, View } from '../../core/types.ts'
-import { bell, dayBefore, getNote, hubPath, initNotify, listNotes, markRead, putBack, quietHours, setPush, stuck, takeUnsent, unread, type NoteRow } from '../../lib/notify.ts'
+import { bell, dayBefore, getNote, hubPath, initNotify, listNotes, markRead, noteDay, putBack, quietHours, setPush, stuck, takeUnsent, unread, type NoteRow, type NoteTone } from '../../lib/notify.ts'
 import { sendPush, vapidKeys, type Vapid } from '../../lib/webpush.ts'
 
 const PAGE = '/ops/notify', EVERY_MS = 5_000
@@ -70,7 +71,8 @@ export async function pushTo(db: DatabaseSync, d: Device, payload: unknown, v: V
 }
 
 // a tap opens /ops/notify/go/<id>: marked read, then on to the page it is about. tag: one per page on the device
-const payload = (n: NoteRow) => ({ title: n.title, body: n.body, url: `${PAGE}/go/${n.id}`, tag: n.url })
+export { plain } // the tests (and anything that shows a notification) read it from here too
+export const payload = (n: NoteRow) => ({ title: n.title, body: plain(n.body), url: `${PAGE}/go/${n.id}`, tag: n.url })
 
 /** Gives a taken notification back for another try 60 s × 2^tries later: at most RETRIES times, never past MAX_AGE. */
 function retry(db: DatabaseSync, n: NoteRow, now: number) {
@@ -122,20 +124,36 @@ const vapid = () => keys ??= vapidKeys() // made on first use, into data/vapid.j
 
 const PUSH_NOTE: Record<string, string> = { quiet: 'giờ yên lặng, không đẩy', none: 'chưa có máy nào bật thông báo', old: 'hub nhận muộn, không đẩy',
   merged: 'gộp vào thông báo sau' }
-const pushText = (n: NoteRow) => n.push === 'sent' ? (n.pushed ? `đã đẩy tới ${n.pushed} máy` : 'không đẩy tới được máy nào') : n.push ? PUSH_NOTE[n.push] : 'đang gửi'
+// '' when it went out: that is the normal case and a list that says it on every line only hides the lines that say something else
+const pushText = (n: NoteRow) => n.push === 'sent' ? (n.pushed ? '' : 'không đẩy tới được máy nào') : n.push ? PUSH_NOTE[n.push] : 'đang gửi'
 // the chip carries "Gấp", so the list drops it from the title (the push needs it there, on a lock screen)
 const TONE_CHIP = { bad: pill('bad', 'Gấp'), warn: pill('warn', 'Cần xem'), info: '' }
 
-function itemList(rows: NoteRow[]) {
-  if (!rows.length) return empty('Chưa có thông báo nào.')
-  return `<ul class="list">${rows.map(n => `<li${n.read_at ? '' : ' class="notify-new"'}>
+const TONES: NoteTone[] = ['bad', 'warn', 'info']
+// server-side filter (a link, no script): the two states of the chips at the top of the list
+const FILTERS = [['Tất cả', ''], ['Gấp và Cần xem', 'bad,warn']]
+const filterBar = (tones: NoteTone[]) => `<nav class="notify-filter" aria-label="Lọc thông báo">${FILTERS.map(([label, q]) =>
+  `<a href="${PAGE}${q ? `?tone=${q}` : ''}"${tones.join() === q ? ' aria-current="true"' : ''}>${label}</a>`).join('')}</nav>`
+
+function itemList(rows: NoteRow[], now: number, tones: NoteTone[]) {
+  if (!rows.length) return empty(tones.length ? 'Không có thông báo Gấp hay Cần xem.' : 'Chưa có thông báo nào.')
+  // one heading per Vietnam day (rows are newest first), so "Gấp" of yesterday is found by day, not by scrolling past chatter
+  const today = noteDay(now), yesterday = noteDay(Date.parse(today) - 86_400_000)
+  const days = Map.groupBy(rows, n => n.day)
+  const item = (n: NoteRow) => {
+    const pushed = pushText(n)
+    return `<li${n.read_at ? '' : ' class="notify-new"'}>
     <div class="row">${n.read_at ? '' : pill('info', 'Mới')}${TONE_CHIP[n.tone] ?? ''}<a href="${esc(hubPath(n.url))}"><b>${esc(n.tone === 'bad' ? n.title.replace(/^Gấp: /, '') : n.title)}</b></a></div>
-    ${n.body ? `<div class="sub">${esc(n.body)}</div>` : ''}<div class="sub muted"><span>${esc(clock(n.created_at))}</span>, <span>${esc(pushText(n))}</span></div></li>`).join('')}</ul>`
+    ${n.body ? `<div class="sub">${esc(plain(n.body))}</div>` : ''}<div class="sub muted"><time datetime="${esc(new Date(n.created_at).toISOString())}" title="${esc(clock(n.created_at))}">${esc(clock(n.created_at).slice(0, 5))}</time>${pushed ? `, <span>${esc(pushed)}</span>` : ''}</div></li>`
+  }
+  return [...days].map(([day, xs]) => `<h3>${day === today ? 'Hôm nay' : day === yesterday ? 'Hôm qua' : esc(ddmm(day))} <span class="muted">${xs.length}</span></h3>
+  <ul class="list">${xs.map(item).join('')}</ul>`).join('')
 }
 
 function deviceList(ds: Device[], now: number) {
   if (!ds.length) return empty('Chưa có máy nào bật thông báo.')
-  return `<ul class="list">${ds.map(d => `<li><b>${esc(d.name)}</b>
+  // data-device: push.js finds this device's line by the id the hub gave it, so the page never carries a push endpoint
+  return `<ul class="list">${ds.map(d => `<li data-device="${d.id}"><b>${esc(d.name)}</b>
     <div class="sub muted"><span>bật ${esc(clock(d.created_at))}</span>, <span>${d.ok_at ? `đẩy được lần cuối ${esc(ago(d.ok_at, now))}` : 'chưa đẩy lần nào'}</span></div>
     ${d.fails ? `<div class="sub warn-t">Đẩy lỗi ${d.fails} lần liền: ${esc(d.error ?? '')}</div>` : ''}</li>`).join('')}</ul>`
 }
@@ -143,8 +161,8 @@ function deviceList(ds: Device[], now: number) {
 const SCRIPT = readFileSync(join(import.meta.dirname, 'push.js'))
 const scriptTag = `<script src="${PAGE}/push.js?v=${createHash('sha256').update(SCRIPT).digest('hex').slice(0, 12)}" defer></script>`
 
-function page(v: View) {
-  const rows = listNotes(v.db), ds = devices(v.db), n = unread(v.db)
+function page(v: View, tones: NoteTone[]) {
+  const rows = listNotes(v.db, 100, tones), ds = devices(v.db), n = unread(v.db)
   const push = `<div class="notify-push" data-key="${esc(vapid().publicKey)}" data-csrf="${esc(v.csrf)}">
     <p data-say role="status">Cần JavaScript để bật thông báo trên máy này.</p>
     <div class="inline" data-acts hidden><button type="button" data-act="on">Bật thông báo trên máy này</button><button type="button" class="ghost" data-act="test" hidden>Gửi thử tới máy này</button></div>
@@ -154,8 +172,10 @@ function page(v: View) {
     <h3>Máy đã bật</h3>${deviceList(ds, v.now)}`
   // the button first: on a phone it would sit under up to 100 notifications
   const body = board(section('Thông báo đẩy', push, ds.length ? `${ds.length} máy` : '', 'push')
-    + section('Đã báo', itemList(rows), n ? `${n} chưa đọc` : '', 'list', { cls: 'notify-items' })) + scriptTag
-  if (rows.length) markRead(v.db, rows[0].id, { now: v.now }) // seen now; this page still showed them as new
+    + section('Đã báo', filterBar(tones) + itemList(rows, v.now, tones), n ? `${n} chưa đọc` : '', 'list', { cls: 'notify-items' })) + scriptTag
+  // seen now; this page still showed them as new. A filtered page hides the rest, so it marks only the rows it showed
+  if (tones.length) for (const r of rows) markRead(v.db, r.id, { only: true, now: v.now })
+  else if (rows.length) markRead(v.db, rows[0].id, { now: v.now })
   return body
 }
 
@@ -167,6 +187,18 @@ const CSS = `
 .notify-items .list > li.notify-new { box-shadow: inset 3px 0 0 var(--accent); padding-left: var(--space-sm); border-radius: 0 }
 .notify-push { display: grid; gap: var(--space-sm) }
 .notify-push [hidden] { display: none }
+/* the title is a link: underlined, so it does not read as a bold word (core's .list a is bare until hover) */
+.notify-items .list a { text-decoration: underline; text-decoration-color: var(--rule-2); text-decoration-thickness: 1px; text-underline-offset: 0.2em }
+@media (hover: hover) { .notify-items .list a:hover { text-decoration-color: var(--accent) } }
+.notify-items h3 { margin-top: var(--space-md) }
+.notify-items .notify-filter + h3 { margin-top: 0 }
+.notify-items h3 + .list > li:first-child { padding-top: var(--space-xs) }
+.notify-filter { display: flex; flex-wrap: wrap; gap: var(--space-xs); margin-bottom: var(--space-sm) }
+.notify-filter a { display: inline-flex; align-items: center; min-height: 36px; padding: 0 var(--space-md); border-radius: var(--radius-pill); font-size: var(--text-sm); font-weight: 500;
+  color: var(--ink-2); text-decoration: none; box-shadow: inset 0 0 0 1px var(--rule-2); transition: background-color var(--dur-micro) var(--ease-out) }
+.notify-filter a[aria-current] { background: var(--paper-3); color: var(--ink); box-shadow: inset 0 0 0 1px var(--muted) }
+@media (hover: hover) { .notify-filter a:hover { background: var(--paper-3) } }
+@media (pointer: coarse) { .notify-filter a { min-height: 44px } }
 /* beside the push panel: one column of two on a tablet, two of three from 80rem */
 @media (min-width: 80rem) { .board > .notify-items { grid-column: span 2 } }
 `
@@ -186,14 +218,17 @@ export const notifyModule: Module = {
     }, EVERY_MS).unref()
   },
   routes: [
-    { method: 'GET', path: PAGE, handle: (_req, v): Res => ({ title: 'Thông báo', body: page(v), noRefresh: true }) },
+    { method: 'GET', path: PAGE, handle: (req, v): Res => {
+      const asked = (req.query.get('tone') ?? '').split(',')
+      return { title: 'Thông báo', body: page(v, TONES.filter(t => asked.includes(t))), noRefresh: true }
+    } },
     { method: 'GET', path: `${PAGE}/push.js`, handle: (): Res => ({ file: SCRIPT, type: 'text/javascript; charset=utf-8' }) },
     { method: 'POST', path: `${PAGE}/subscribe`, handle: (req, v): Res => {
       const [endpoint, p256dh, auth] = ['endpoint', 'p256dh', 'auth'].map(k => (req.form.get(k) ?? '').trim())
       const why = checkSub(endpoint, p256dh, auth)
       if (why) return { json: { ok: false, why } }
       saveDevice(v.db, { name: deviceName(req), endpoint, p256dh, auth })
-      return { json: { ok: true, why: '' } }
+      return { json: { ok: true, why: '', id: devices(v.db).find(d => d.endpoint === endpoint)?.id } } // push.js marks this device's line
     } },
     { method: 'POST', path: `${PAGE}/test`, handle: async (req, v): Promise<Res> => {
       const d = devices(v.db).find(x => x.endpoint === req.form.get('endpoint'))

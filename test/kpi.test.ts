@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
-import type { App } from '../src/config.ts'
-import { init, kpiJson, saveRun, scoreApp } from '../src/modules/kpi/index.ts'
+import { APPS, type App } from '../src/config.ts'
+import { init, kpi, kpiJson, saveRun, scoreApp } from '../src/modules/kpi/index.ts'
 import { queries, toRaw, windows } from '../src/modules/kpi/queries.ts'
 import { score, thin, totals, values } from '../src/modules/kpi/score.ts'
 import { nativeCtrOf } from '../src/modules/consoles.ts'
@@ -225,4 +225,55 @@ test('kpi Native CTR from AdMob: the CTR chart’s legend by app; AdMob wins ove
   const act = { activity: { native_clicks: 31504, imp_native: 2786592 } }
   near(values(act, null, null).native_ctr, 0.0113, 1e-4)
   assert.equal(values(act, null, null, 0.1119).native_ctr, 0.1119)
+})
+
+// UI audit 01/12 DASH-04: money on the hub is "2.190 US$" (unit after the figure), never "$2.190" or a bare figure under "(USD)"
+test('kpi detail page: the dollar rows carry their unit after the figure', () => {
+  Object.assign(APPS.find(a => a.key === 'xremote')!, { kpiType: 'Hybrid' }) // the fixture config scores no app; this process is this file's own
+  const db = new DatabaseSync(':memory:'); init(db)
+  const data = { today: '2026-11-20', windows: windows('2026-11-20'), apps: [{ key: 'xremote', raw: { activity: { app_id: 'p.xremote', new_users: 100, active_users: 1000, dau_sum: 1000, imp_total: 4000 },
+    revenue: { app_id: 'p.xremote', ad_revenue_usd: 1261.849957961143, iap_gross_usd: 2190, iap_refund_usd: 50, sub_new_count: 12 } } }] }
+  const v = { now: Date.now(), db, csrf: '', slot: (id: string) => id === 'kpi' ? { ok: true, at: 1, dataAt: 1, data } : undefined } as any
+  const page = (kpi.routes![0].handle({ params: { key: 'xremote' }, query: new URLSearchParams() } as any, v) as { body: string }).body
+  assert.match(page, /<th scope="row">Doanh thu ads<\/th><td class="num">1\.261,85 US\$<\/td>/)
+  assert.match(page, /<th scope="row">Doanh thu IAP gộp<\/th><td class="num">2\.190,00 US\$<\/td>/)
+  assert.match(page, /<th scope="row">Gói đăng ký mới<\/th><td class="num">12<\/td>/) // counts stay plain
+  assert.ok(!page.includes('(USD)'))
+})
+
+// ───────────── UI audit 01/12, Phase 3: KPI table on the Report page and the detail page (DASH-05, 06, 14, 16, 18) ─────────────
+
+function kpiView() {
+  Object.assign(APPS.find(a => a.key === 'xremote')!, { kpiType: 'Hybrid' })
+  const db = new DatabaseSync(':memory:'); init(db)
+  const data = { today: '2026-11-20', windows: windows('2026-11-20'), apps: [{ key: 'xremote', raw: { activity: { app_id: 'p.xremote', new_users: 9120, active_users: 40000, dau_sum: 40000, imp_total: 100000 } } }] }
+  const s = { ok: true, at: 1, dataAt: 1, data }
+  return { s, v: { now: Date.now(), db, csrf: '', slot: (id: string) => id === 'kpi' ? s : undefined } as any }
+}
+
+test('kpi table on /report: the whole row, restacks on a phone with the score second so it sits on the name row (DASH-05, 14)', () => {
+  const { s, v } = kpiView()
+  const html = kpi.panel!(s as any, v)
+  assert.match(html, /<section class="panel span-all kpi-panel" id="kpi">/) // was span-2: a third to a half of the row empty
+  assert.match(html, /<table class="kpi-sum restack">/)
+  const head = html.match(/<thead><tr>(.*?)<\/tr><\/thead>/)![1]
+  assert.deepEqual([...head.matchAll(/<th[^>]*>([^<]*)/g)].map(m => m[1]), ['App, thang chính', 'Điểm', 'User mới', 'IAA', 'Hybrid', 'IAP', 'Thiếu số'])
+  const row = html.match(/<tbody><tr>([\s\S]*?)<\/tr>/)![1]
+  assert.match(row, /^<th scope="row"><a href="\/report\/kpi\/xremote">XRemote<\/a> <span class="pill info">Hybrid<\/span><\/th>\s*<td class="num"><span class="kpi-score">/) // the score is the cell after the name
+  assert.deepEqual([...row.matchAll(/data-label="([^"]*)"/g)].map(m => m[1]), ['User mới', 'IAA', 'Hybrid', 'IAP', 'Thiếu số']) // each labelled cell says what it is when the head is hidden
+  assert.equal(row.split('<td').length - 1, 6) // the six cells after the name
+  Object.assign(APPS.find(a => a.key === 'idol')!, { kpiType: 'IAA' }) // scored but no number yet: one cell across the six, left-aligned (wrap), not the second grid cell
+  assert.match(kpi.panel!(s as any, v), /<td class="muted wrap" colspan="6">Chưa có số/)
+})
+
+test('kpi detail page: the title has no middle dot, the tabs are the Report\'s, and a read-only page does not reload itself (DASH-06, 18)', () => {
+  const { v } = kpiView()
+  const r = kpi.routes![0].handle({ params: { key: 'xremote' }, query: new URLSearchParams() } as any, v) as { title: string; body: string; noRefresh?: boolean }
+  assert.equal(r.title, 'Điểm KPI: XRemote')
+  assert.equal(r.noRefresh, true)
+  assert.match(r.body, /<nav class="kpi-apps" aria-label="App"><a href="\/report\/kpi\/xremote" aria-current="page">XRemote<\/a>/)
+  const css = kpi.css!
+  assert.match(css, /\.kpi-apps \{[^}]*border-radius: var\(--radius-pill\)/) // the segmented control of .report-apps, not a purple pill on its own
+  assert.match(css, /@media \(pointer: coarse\) \{[^}]*\.kpi-apps a \{ min-height: 44px \}[^}]*\.kpi-sum tbody th a/) // touch: tabs and the table's app links are 44px
+  assert.equal((kpi.routes![0].handle({ params: { key: 'nope' }, query: new URLSearchParams() } as any, v) as { noRefresh?: boolean }).noRefresh, true) // the 404 too
 })

@@ -84,7 +84,8 @@ const names = (cs: Campaign[]) =>
 const TONE: Record<Status, [Tone, string]> = { none: ['mute', 'không có campaign mới'], held: ['warn', 'chờ publish'], published: ['ok', 'đã publish'], failed: ['bad', 'lỗi'] }
 
 export const segsync: Module<Run> = {
-  id: 'segsync', title: 'Segment theo network', group: 'ops', daily: '07:05', timeout: 15 * 60, // runEql may wait 10 min, then rc.py
+  id: 'segsync', title: 'Segment theo network', group: 'ops', zone: 'rail', daily: '07:05', timeout: 15 * 60, // runEql may wait 10 min, then rc.py
+  css: '.segsync-past { display: flex; flex-wrap: wrap; gap: 0 var(--space-md) }',
 
   init(db) {
     db.exec(`create table if not exists segsync_runs (id integer primary key, at integer not null, status text not null,
@@ -148,7 +149,7 @@ export const segsync: Module<Run> = {
     const adds = last.add.length ? `<ul class="list">${last.add.map(c => `<li><code>${esc(c.id)}</code> ${esc(cut(c.name, 60))} <span class="muted">${esc(c.users)} user</span></li>`).join('')}</ul>` : ''
     const extra = (last.why ? `<p class="sub warn-t">${esc(last.why)}</p>` : '') + (last.error ? `<p class="sub bad-t">${esc(last.error)}</p>` : '')
       + (last.cmd && last.status !== 'published' ? `<p class="sub">Lệnh để tự chạy:</p><pre><code>${esc(last.cmd)}</code></pre>` : '')
-    const past = older.length ? `<p class="sub muted">Trước đó: ${older.map(r => `${esc(ago(r.at, v.now))} ${esc(TONE[r.status][1])}${r.add.length ? ` (${r.add.length})` : ''}`).join(' · ')}</p>` : ''
+    const past = older.length ? `<p class="sub muted segsync-past"><span>Trước đó:</span>${older.map(r => `<span>${esc(ago(r.at, v.now))} ${esc(TONE[r.status][1])}${r.add.length ? ` (${r.add.length})` : ''}</span>`).join('')}</p>` : ''
     return section(this.title, stale(s, v.now) + head + adds + extra + past, note, 'segsync')
   },
 

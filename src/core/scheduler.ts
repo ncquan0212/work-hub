@@ -11,7 +11,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { notify } from '../lib/notify.ts'
-import { brief, cut } from './html.ts'
+import { plainError } from './html.ts'
 import { log } from './log.ts'
 import type { Module, Slot, View } from './types.ts'
 
@@ -89,7 +89,7 @@ export class Scheduler {
       this.state[m.id] = { ...this.state[m.id], ok: false, at, ms: Date.now() - at, error: err, unset }
       if (unset) { if (prev?.unset !== unset) log('info', 'collector not configured', { module: m.id, err }) }
       else log('warn', 'collector failed', { module: m.id, err })
-      if (failedBefore && !unset) this.note(m, () => notify(this.db, { key: `collector:${m.id}`, title: `${m.title} lỗi hai lần liền`, body: cut(brief(err), 300), url: '/ops#health', tone: 'warn' }))
+      if (failedBefore && !unset) this.note(m, () => notify(this.db, { key: `collector:${m.id}`, title: `${m.title} lỗi hai lần liền`, body: plainError(err, 120), url: '/ops#health', tone: 'warn' }))
     } finally {
       clearTimeout(timer)
       this.onChange()

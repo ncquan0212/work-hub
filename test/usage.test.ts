@@ -60,6 +60,12 @@ test('usage: alerts from 80% and 95%, none past the reset; the Develop line esca
   assert.doesNotMatch(usageLine(s, NOW), /<b>/)
 })
 
+test('usage: the extra-credit amounts carry the unit after the figure, a foreign currency keeps its code', () => {
+  const v = { now: NOW } as any, slot = (currency: string) => ({ ok: true, at: NOW, dataAt: NOW, data: { ...parseUsage(cache(NOW - 120_000))!, text: '', extra: { enabled: true, used: 1.5, limit: 2190, currency } } }) as any
+  assert.match(usage.panel!(slot('USD'), v), /đã dùng 1,50 US\$ trên hạn mức 2\.190,00 US\$<\/p>/)
+  assert.match(usage.panel!(slot('EUR'), v), /đã dùng 1,50 EUR trên hạn mức 2\.190,00 EUR<\/p>/)
+})
+
 test('usage: a fake claude, numbers it wrote, its error, numbers it could not refresh', { skip: process.platform === 'win32' && 'the fake claude is a shebang script, which spawn cannot run on Windows' }, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'hub-usage-')), file = join(dir, 'claude.json'), bin = join(dir, 'claude')
   // the fake writes the cache like the CLI does: FAKE_AGE ms old, and answers like `claude -p /usage --output-format json`

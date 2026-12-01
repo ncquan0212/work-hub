@@ -4,13 +4,15 @@ import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { join } from 'node:path'
+import { gzipSync } from 'node:zlib'
 import type { DatabaseSync } from 'node:sqlite'
 import { DATA } from '../config.ts'
 import { bell, unread } from '../lib/notify.ts'
 import { checkAccess, sameOrigin, type AccessConfig } from './access.ts'
+import { board, esc, section } from './html.ts'
 import { layout, type NavItem } from './layout.ts'
 import { log } from './log.ts'
-import { collectAlerts, groupPage, todayPage } from './pages.ts'
+import { collectAlerts, groupPage, todayPage, urgent } from './pages.ts'
 import { match } from './router.ts'
 import type { Scheduler } from './scheduler.ts'
 import { GROUPS, type Module, type Req, type Res, type Route, type Slot, type Upload, type View } from './types.ts'
@@ -56,6 +58,16 @@ export async function parseMultipart(body: Buffer, contentType: string) {
   return { form, files }
 }
 
+/** Text answers over 1 KB go out gzipped when the browser accepts it. A page is 120 KB, nearly all of it the same CSS, and it comes back
+ *  every minute on a tab left open, over Tailscale or a phone's network: gzip makes it a fifth (S1). `vary` is set on every text
+ *  answer so a cache never hands a gzipped one to a client that did not ask. node:zlib, no dependency. */
+const TEXT = /^(text\/(html|css|plain|javascript)|application\/json|image\/svg\+xml)/
+export function encode(type: string, body: string | Buffer, accept: unknown): { body: string | Buffer; headers: Record<string, string> } {
+  if (!TEXT.test(type)) return { body, headers: {} }
+  if (Buffer.byteLength(body) < 1024 || !/\bgzip\b/.test(String(accept ?? ''))) return { body, headers: { vary: 'accept-encoding' } }
+  return { body: gzipSync(body), headers: { vary: 'accept-encoding', 'content-encoding': 'gzip' } }
+}
+
 const SECURITY_HEADERS = {
   'cache-control': 'no-store',
   'x-content-type-options': 'nosniff',
@@ -70,6 +82,11 @@ const SECURITY_HEADERS = {
   // the task page with fetch (owner 2026-11-09)
   'content-security-policy': "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; img-src 'self' data: blob:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
 }
+
+/** Pages full of folds (health rows, agents, tables, the timeline; on a phone the alert list of Hôm nay): a reload closes whatever the owner opened,
+ *  so they reload every 5 minutes, not every minute (S2). Urgent news reaches the owner by push, not by this page being fresh. */
+export const SLOW = new Set<string>(['ops', 'track', 'report'])
+export const SLOW_EVERY = 300
 
 export function startServer(o: { modules: Module[]; scheduler: Scheduler; db: DatabaseSync; access: AccessConfig }) {
   const { modules, scheduler, db, access } = o
@@ -88,26 +105,36 @@ export function startServer(o: { modules: Module[]; scheduler: Scheduler; db: Da
   const view = (): View => ({ now: Date.now(), db, csrf, slot: <D,>(id: string) => on.has(id) ? state[id] as Slot<D> | undefined : undefined })
 
   function send(res: ServerResponse, status: number, type: string, body: string | Buffer, extra: Record<string, string> = {}) {
-    res.writeHead(status, { ...SECURITY_HEADERS, 'content-type': type, ...extra }).end(body)
+    const enc = encode(type, body, res.req.headers['accept-encoding'])
+    res.writeHead(status, { ...SECURITY_HEADERS, 'content-type': type, ...enc.headers, ...extra })
+    if (res.req.method === 'HEAD') res.end(); else res.end(enc.body)
   }
 
-  function page(res: ServerResponse, active: string, r: { title: string; body: string; status?: number; noRefresh?: boolean; bare?: boolean; noscriptRefresh?: boolean }, v: View) {
-    const alerts = collectAlerts(modules, state, v).length
+  function page(res: ServerResponse, active: string, r: { title: string; body: string; status?: number; noRefresh?: boolean; every?: number; bare?: boolean; noscriptRefresh?: boolean; live?: boolean }, v: View) {
+    // the badge on Hôm nay counts what is urgent: bad news and failed sources, not every amber line (owner 01/12)
+    const alerts = collectAlerts(modules, state, v).filter(urgent).length
     const nav: NavItem[] = [{ path: '/', label: 'Hôm nay', badge: alerts }, ...groups.map(g => ({ path: `/${g.id}`, label: g.label }))]
     // the bell: a module that lists notifications sets bell.href (lib/notify.ts); the count of unread ones beside it
     const b = bell.href ? { href: bell.href, count: unread(db) } : undefined
-    send(res, r.status ?? 200, 'text/html; charset=utf-8', layout({ title: r.title, body: r.body, nav, active, now: v.now, refresh: !r.noRefresh, noscriptRefresh: r.noscriptRefresh, bare: r.bare, css, bell: b }))
+    send(res, r.status ?? 200, 'text/html; charset=utf-8', layout({ title: r.title, body: r.body, nav, active, now: v.now, refresh: !r.noRefresh, every: r.every, noscriptRefresh: r.noscriptRefresh, live: r.live, bare: r.bare, css, bell: b }))
+  }
+
+  /** A GET that fails shows a page in the hub's own frame, with the way home. */
+  function problem(res: ServerResponse, status: number, title: string, text: string, v: View) {
+    page(res, '/', { title, status, noRefresh: true, body: board(section(title, `<p>${esc(text)}</p><p><a class="btn" href="/">Về trang Hôm nay</a></p>`, '', '', { span: 'all' })) }, v)
   }
 
   async function handle(req: IncomingMessage, res: ServerResponse) {
     const verdict = checkAccess(req.headers.host, req.headers['x-forwarded-for'] as string | undefined, access)
     if (!verdict.ok) { log('warn', 'refused', { why: verdict.why }); return send(res, 403, 'text/plain; charset=utf-8', 'Forbidden') }
-    if (req.method !== 'GET' && req.method !== 'POST') return send(res, 405, 'text/plain; charset=utf-8', 'Method not allowed')
+    // HEAD (link checkers, some phones' previews) is a GET without the body
+    const method = req.method === 'HEAD' ? 'GET' : req.method
+    if (method !== 'GET' && method !== 'POST') return send(res, 405, 'text/plain; charset=utf-8', 'Method not allowed', { allow: 'GET, HEAD, POST' })
 
     const url = new URL(req.url ?? '/', 'http://hub')
     const path = url.pathname.replace(/\/+$/, '') || '/'
     let form = new URLSearchParams(), files: Upload[] = []
-    if (req.method === 'POST') {
+    if (method === 'POST') {
       // CSRF: the browser must say the form came from one of the hub's own pages, and carry the token
       if (!sameOrigin(req.headers.origin, access)) return send(res, 403, 'text/plain; charset=utf-8', 'Bad origin')
       const ct = String(req.headers['content-type'] ?? ''), multi = ct.startsWith('multipart/form-data')
@@ -124,21 +151,21 @@ export function startServer(o: { modules: Module[]; scheduler: Scheduler; db: Da
     }
     const v = view()
 
-    if (req.method === 'GET' && path === '/sw.js') return send(res, 200, 'text/javascript; charset=utf-8', SW)
-    if (req.method === 'GET' && Object.hasOwn(ICONS, path)) return send(res, 200, ICONS[path][0], ICONS[path][1], { 'cache-control': 'private, max-age=86400' })
-    if (req.method === 'GET' && path === '/') return page(res, '/', { title: 'Hôm nay', body: todayPage(modules, state, v) }, v)
+    if (method === 'GET' && path === '/sw.js') return send(res, 200, 'text/javascript; charset=utf-8', SW)
+    if (method === 'GET' && Object.hasOwn(ICONS, path)) return send(res, 200, ICONS[path][0], ICONS[path][1], { 'cache-control': 'private, max-age=86400' })
+    if (method === 'GET' && path === '/') return page(res, '/', { title: 'Hôm nay', body: todayPage(modules, state, v), every: SLOW_EVERY }, v)
     const g = groups.find(x => `/${x.id}` === path)
-    if (req.method === 'GET' && g) return page(res, path, { title: g.label, body: groupPage(g.id, modules, state, v, scheduler.next) }, v)
-    if (req.method === 'GET' && path === '/api') return send(res, 200, 'application/json', JSON.stringify(state))
-    if (req.method === 'GET' && path.startsWith('/api/')) {
+    if (method === 'GET' && g) return page(res, path, { title: g.label, body: groupPage(g.id, modules, state, v, scheduler.next), every: SLOW.has(g.id) ? SLOW_EVERY : undefined }, v)
+    if (method === 'GET' && path === '/api') return send(res, 200, 'application/json', JSON.stringify(state))
+    if (method === 'GET' && path.startsWith('/api/')) {
       const s = state[path.slice(5)]
       return s ? send(res, 200, 'application/json', JSON.stringify(s)) : send(res, 404, 'text/plain; charset=utf-8', 'Not found')
     }
 
-    const hit = match(routes, req.method, path)
-    if (!hit) return send(res, 404, 'text/plain; charset=utf-8', 'Not found')
+    const hit = match(routes, method, path)
+    if (!hit) return method === 'GET' ? problem(res, 404, 'Không tìm thấy trang', 'Trang này không có, hoặc đã bị gỡ.', v) : send(res, 404, 'text/plain; charset=utf-8', 'Not found')
     // who: the device by name (access.ts), for the notifications module's device list
-    const r: Res = await hit.route.handle({ method: req.method, path, params: hit.params, query: url.searchParams, form, files, who: verdict.who } as Req, v)
+    const r: Res = await hit.route.handle({ method, path, params: hit.params, query: url.searchParams, form, files, who: verdict.who } as Req, v)
     // a stored file never changes under its id, so the browser may keep it
     if ('file' in r) return send(res, 200, r.type, r.file, { 'cache-control': 'private, max-age=31536000, immutable' })
     if ('redirect' in r) return send(res, 303, 'text/plain; charset=utf-8', '', { location: r.redirect.startsWith('/') ? r.redirect : '/' })
@@ -150,7 +177,12 @@ export function startServer(o: { modules: Module[]; scheduler: Scheduler; db: Da
     handle(req, res).catch(e => {
       // a bug in one route must not take the server (and the collectors) down with it
       log('warn', 'request failed', { path: req.url?.slice(0, 120), err: (e as Error).stack?.split('\n').slice(0, 3).join(' | ') })
-      if (!res.headersSent) send(res, 500, 'text/plain; charset=utf-8', 'Lỗi máy chủ, xem log.')
+      if (res.headersSent) return
+      // the error page itself needs the layout: if that is what broke, fall back to the bare line
+      try {
+        if (req.method !== 'GET' && req.method !== 'HEAD') throw e
+        problem(res, 500, 'Lỗi máy chủ', 'Trang này bị lỗi khi dựng. Chi tiết nằm trong log của hub.', view())
+      } catch { if (!res.headersSent) send(res, 500, 'text/plain; charset=utf-8', 'Lỗi máy chủ, xem log.') }
     })
   })
   server.listen(access.port, '127.0.0.1', () => log('info', 'listening', { url: `http://127.0.0.1:${access.port}` }))

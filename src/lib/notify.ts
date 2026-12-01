@@ -50,9 +50,11 @@ export function unread(db: DatabaseSync) {
   initNotify(db)
   return (db.prepare('select count(*) as n from notify_items where read_at is null').get() as { n: number }).n
 }
-export function listNotes(db: DatabaseSync, limit = 100) {
+/** Newest first; `tones` keeps only those tones (the limit then counts the filtered ones, so an old "Gấp" is not pushed out by chatter). */
+export function listNotes(db: DatabaseSync, limit = 100, tones: NoteTone[] = []) {
   initNotify(db)
-  return db.prepare('select * from notify_items order by id desc limit ?').all(limit) as NoteRow[]
+  const where = tones.length ? `where tone in (${tones.map(() => '?').join(', ')})` : ''
+  return db.prepare(`select * from notify_items ${where} order by id desc limit ?`).all(...tones, limit) as NoteRow[]
 }
 export const getNote = (db: DatabaseSync, id: number) => { initNotify(db); return db.prepare('select * from notify_items where id = ?').get(id) as NoteRow | undefined }
 /** Marks read every notification up to `id` (the newest one a page showed), or only `id` itself. */

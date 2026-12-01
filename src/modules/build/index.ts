@@ -74,16 +74,23 @@ function deviceBlock(v: View, d: Device) {
     : `<p class="sub muted" style="flex-basis:100%">${esc(help)} Máy tắt Tailscale hay ngoài mạng thì bật lại rồi tải lại trang.</p>${connectForm(v, d)}`}</div>`
 }
 
-/** The "Build và cài" form for an app; `taskId` builds that task's tree. Used on the board and on a Develop task page. */
+/** The "Build và cài" form for an app; `taskId` builds that task's tree. Used on the board and on a Develop task page.
+ *  A ghost button, not the page's primary one: four purple buttons with the same words on /develop/build, and a purple Build
+ *  beside the purple Send on a task page, hid which one was the action (DEV-16). With no device reachable it says so on the
+ *  button and stays pressable (owner's default 2026-12-01: the build still makes the AAB for Play). */
 export function buildForm(v: View, app: App, taskId?: number) {
   const open = openJob(v.db, app.key)
   if (open) return `<a class="btn ghost" href="/develop/build/job/${open.id}">Đang build, xem</a>`
   const names = Object.keys(ADB_DEVICES)
   if (!names.length) return ''
+  const devices = v.slot<Device[]>('build')?.data
+  const noDevice = !!devices && !devices.some(d => d.ok)
   const device = names.length > 1
     ? `<select name="device" aria-label="Máy">${names.map(n => `<option>${esc(n)}</option>`).join('')}</select>`
     : `<input type="hidden" name="device" value="${esc(names[0])}">`
-  return `<form method="post" action="/develop/build/${esc(app.key)}" class="inline">${csrfField(v)}${device}${taskId ? `<input type="hidden" name="task" value="${taskId}">` : ''}<button type="submit">Build và cài${names.length > 1 ? '' : ` lên ${esc(names[0])}`}</button></form>`
+  // on the Build page the device is named above the buttons; on a task page the button names it
+  const label = noDevice ? 'Build (chưa cài được)' : taskId ? `Build và cài${names.length > 1 ? '' : ` lên ${names[0]}`}` : 'Build'
+  return `<form method="post" action="/develop/build/${esc(app.key)}" class="inline">${csrfField(v)}${device}${taskId ? `<input type="hidden" name="task" value="${taskId}">` : ''}<button type="submit" class="ghost">${esc(label)}</button></form>`
 }
 
 function jobLine(j: Job, now: number) {
@@ -155,7 +162,12 @@ export const build: Module<Device[]> = {
 
   routes: [
     // its own page, not a panel: on the Develop board it would sit below every task lane, far down on a phone
-    { method: 'GET', path: '/develop/build', handle: (_req: Req, v: View): Res => ({ title: 'Build và cài', body: board(buildPanel(v.slot<Device[]>('build'), v)) }) },
+    // with a device listed the page holds the port field of "Kết nối lại" (typed from the phone's Wireless debugging screen): a
+    // reload every minute would empty it (ui.md: a page with a field is noRefresh). Before the first check there is none
+    { method: 'GET', path: '/develop/build', handle: (_req: Req, v: View): Res => {
+      const s = v.slot<Device[]>('build')
+      return { title: 'Build và cài', body: board(buildPanel(s, v)), noRefresh: !!s?.data?.length }
+    } },
 
     // before /develop/build/:app, which would take "connect" as an app key
     { method: 'POST', path: '/develop/build/connect', handle: (req: Req, v: View): Res => {

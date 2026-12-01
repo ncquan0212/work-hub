@@ -4,7 +4,7 @@
 // (Theo dõi uses the other 2 of the 6 the owner accepted).
 import { existsSync } from 'node:fs'
 import { APPS, rcKeyPath } from '../../config.ts'
-import { ago, board, boardHead, cut, empty, esc, pill, section, brief } from '../../core/html.ts'
+import { ago, board, boardHead, ddmm, empty, esc, num, pill, plainError, section } from '../../core/html.ts'
 import { NotConfigured, type Alert, type Module, type View } from '../../core/types.ts'
 import { summary } from '../../lib/crashlytics.ts'
 import { runEql } from '../../lib/databuckets.ts'
@@ -93,12 +93,13 @@ function cohortSeries(d: CohortDef, cells: Map<string, Map<number, { users: numb
   return { days, pts, values: pts.map(ptValue), ma7: movingAvg(pts, 7), ma28: movingAvg(pts, 28) }
 }
 
-/** Latest value, the MA7 that ended the day before, and the same weekday a week earlier. */
+/** Latest value, the MA7 that ended the day before (`base`: what the arrow is measured against, not the `ma7` shown
+ *  beside the figure, which includes today), and the same weekday a week earlier. */
 function headline(s: Series) {
   const i = s.values.findLastIndex(v => v != null)
   if (i < 0) return null
   const v = s.values[i]!, base = s.ma7[i - 1] ?? null, week = s.values[i - 7] ?? null
-  return { day: s.days[i], v, ma7: s.ma7[i], vsMa7: base ? v / base - 1 : null, vsWeek: week ? v / week - 1 : null }
+  return { day: s.days[i], v, ma7: s.ma7[i], base, vsMa7: base ? v / base - 1 : null, weekDay: s.days[i - 7] as string | undefined, vsWeek: week ? v / week - 1 : null }
 }
 
 const BETTER_DOWN = new Set(['anr'])
@@ -107,7 +108,8 @@ function delta(x: number | null, id: string, label: string) {
   const good = BETTER_DOWN.has(id) ? x < 0 : x > 0
   const tone = Math.abs(x) < 0.02 ? 'muted' : good ? 'ok-t' : 'bad-t'
   const pct = Math.abs(x * 100).toLocaleString('vi-VN', { maximumFractionDigits: 1, minimumFractionDigits: 1 })
-  return `<span class="delta ${tone}">${x > 0 ? '▲' : x < 0 ? '▼' : ''}${pct}%</span>${label ? ` <span class="muted">${esc(label)}</span>` : ''}`
+  const flat = Math.abs(x * 100) < 0.05 // shows as 0,0%: an arrow on it claims a direction the number does not have
+  return `<span class="delta ${tone}">${flat ? '' : x > 0 ? '▲' : '▼'}${pct}%</span>${label ? ` <span class="muted">${esc(label)}</span>` : ''}`
 }
 
 function appSummary(v: View, app: string) {
@@ -122,17 +124,26 @@ function appSummary(v: View, app: string) {
 
 // ───────────── rendering ─────────────
 
-const ddmm = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}`
-
 /** One metric as one panel on the detail board: name and day, the figure with its MA7, both deltas, the
  *  chart, then the definition and the 14-day table. Heads line up across a row, so the note goes last. */
 /** The figure with its MA7, then both deltas (a cohort has no week-ago one). */
 function figure(s: Series, unit: MetricDef['unit'], id: string, cohort: boolean) {
   const h = headline(s)
   if (!h) return '<p class="empty">Chưa có số.</p>'
-  const deltas = [delta(h.vsMa7, id, 'so với MA7'), cohort ? '' : delta(h.vsWeek, id, 'so với tuần trước')].filter(Boolean).map(x => `<span>${x}</span>`).join('')
+  // the arrow is measured against the MA7 of the day BEFORE; "MA7" beside the figure includes today, so say which one it is
+  const deltas = [delta(h.vsMa7, id, `so với MA7 hôm trước ${fmtUnit(unit, h.base)}`), cohort ? '' : delta(h.vsWeek, id, h.weekDay ? `so với tuần trước, ${ddmm(h.weekDay)}` : 'so với tuần trước')].filter(Boolean).map(x => `<span>${x}</span>`).join('')
   return `<div class="report-fig"><span class="fig">${esc(fmtUnit(unit, h.v))}</span>${h.ma7 != null ? `<span class="muted">MA7 ${esc(fmtUnit(unit, h.ma7))}</span>` : ''}</div>
     ${deltas ? `<div class="report-deltas">${deltas}</div>` : ''}`
+}
+
+/** Days with no number between the first and the last one that has (a day not reached yet at either end is not missing).
+ *  The lines break there, and the MA7 stays broken for days after, as it needs 6 of 7 days: say so, or it reads as lost data
+ *  (`why`: the reason too, once, on the page of one chart; 11 cards a page would each repeat it). */
+function gapNote(s: Series, why = false) {
+  const a = s.values.findIndex(v => v != null), b = s.values.findLastIndex(v => v != null)
+  const miss = s.days.filter((_, i) => i > a && i < b && s.values[i] == null)
+  if (!miss.length) return ''
+  return `Thiếu số: ${miss.slice(0, 6).map(ddmm).join(', ')}${miss.length > 6 ? ` và ${miss.length - 6} ngày nữa` : ''}.${why ? ' Đường đứt ở đó; MA7 đứt lâu hơn vì cần có số của 6 trong 7 ngày.' : ''}`
 }
 
 const chartSeries = (s: Series, cohort: boolean) => [{ label: cohort ? 'theo ngày cài' : 'theo ngày', cls: 'raw' as const, values: s.values }, { label: 'MA7', cls: 's1' as const, values: s.ma7 }, { label: 'MA28', cls: 's2' as const, values: s.ma28 }]
@@ -147,11 +158,11 @@ function dayTable(s: Series, unit: MetricDef['unit'], cohort: boolean, max: numb
 const zoomHref = (app: string, id: string) => `/report/app/${encodeURIComponent(app)}/chart/${encodeURIComponent(id)}`
 
 function chartCard(app: string, title: string, unit: MetricDef['unit'], s: Series, id: string, note = '', markers: Marker[] = [], cohort = false) {
-  const h = headline(s)
-  const chart = lineChart({ title, days: s.days, fmt: x => fmtUnit(unit, x), axisFmt: x => axisUnit(unit, x), markers, series: chartSeries(s, cohort) })
+  const h = headline(s), gap = gapNote(s)
+  const chart = lineChart({ title, days: s.days, fmt: x => fmtUnit(unit, x), axisFmt: (x, hi, step) => axisUnit(unit, x, hi, step), markers, series: chartSeries(s, cohort) })
   // the chart itself opens the zoom too (a tap on a phone); the "Phóng to" link is the one keyboards and readers get
   const zoom = `<a class="report-zoom-link" href="${esc(zoomHref(app, id))}" tabindex="-1" aria-hidden="true">${chart}</a>`
-  return section(title, `${figure(s, unit, id, cohort)}${zoom}${note ? `<p class="report-note">${esc(note)}</p>` : ''}${dayTable(s, unit, cohort, 14)}`, '', `report-${id}`,
+  return section(title, `${figure(s, unit, id, cohort)}${zoom}${note ? `<p class="report-note">${esc(note)}</p>` : ''}${gap ? `<p class="report-note">${esc(gap)}</p>` : ''}${dayTable(s, unit, cohort, 14)}`, '', `report-${id}`,
     { cls: 'report-chart', act: `${h ? `<span class="muted">${cohort ? 'cài ' : ''}${esc(ddmm(h.day))}</span> ` : ''}<a href="${esc(zoomHref(app, id))}" aria-label="Phóng to ${esc(title)}">Phóng to</a>` })
 }
 
@@ -176,12 +187,16 @@ function zoomPage(v: View, app: string, id: string, range: string | null) {
   const head = `<div class="report-zoom-head"><a class="report-zoom-back" href="/report/app/${esc(app)}#report-${esc(id)}">← ${esc(a.name)}</a>
     <h1>${esc(def.label)}</h1>${h ? `<span class="muted">${cohort ? 'cài ' : 'đến '}${esc(ddmm(h.day))}</span>` : ''}
     <nav class="report-apps report-range" aria-label="Khoảng ngày">${chips}</nav></div>`
-  const chart = bigChart({ title: `${def.label} ${a.name}, ${n} ngày`, days: s.days, fmt: x => fmtUnit(unit, x), axisFmt: x => axisUnit(unit, x), markers, series: chartSeries(s, cohort) })
-  const legend = `<div class="legend">${chartSeries(s, cohort).map(x => `<span><i class="${x.cls}"></i>${esc(x.label)}</span>`).join('')}</div>`
-  const marks = markers.length ? `<h2>Mốc trong khoảng này</h2><ul class="list">${[...markers].reverse().map(x => `<li><span class="muted">${esc(ddmm(x.day))}</span> ${esc(x.label)}</li>`).join('')}</ul>` : ''
+  const chart = bigChart({ title: `${def.label} ${a.name}, ${n} ngày`, days: s.days, fmt: x => fmtUnit(unit, x), axisFmt: (x, hi, step) => axisUnit(unit, x, hi, step), markers, series: chartSeries(s, cohort) })
+  // newest first, and none after the chart's last day (the Theo dõi releases can be a day ahead of the stored numbers)
+  const listed = markers.filter(x => x.day <= s.days.at(-1)!).sort((a, b) => b.day.localeCompare(a.day))
+  // which line is which belongs on the first screen, right under the figure, with what the ticks under the axis are
+  const key = `<div class="report-zoom-key"><div class="legend">${chartSeries(s, cohort).map(x => `<span><i class="${x.cls}"></i>${esc(x.label)}</span>`).join('')}</div>${listed.length ? '<span>Vạch dưới trục: ngày publish RC hoặc ra bản mới</span>' : ''}</div>`
+  const marks = listed.length ? `<h2>Mốc trong khoảng này</h2><ul class="list">${listed.map(x => `<li><span class="muted">${esc(ddmm(x.day))}</span> ${esc(x.label)}</li>`).join('')}</ul>` : ''
   const note = 'note' in def && def.note ? `<p class="report-note">${esc(def.note)}</p>` : ''
-  return `<div class="report-zoom"><div class="report-zoom-screen">${head}<div class="report-zoom-fig">${figure(s, unit, id, cohort)}</div><div class="report-zoom-chart">${chart}</div></div>
-    <div class="report-zoom-more">${legend}<p class="report-note">Ngày UTC. <span class="report-hover">Rê chuột lên biểu đồ để xem số từng ngày; </span>số từng ngày có ở bảng dưới.</p>${note}${marks}${dayTable(s, unit, cohort, n)}</div></div>`
+  const gaps = gapNote(s, true), gap = gaps ? `<p class="report-note">${esc(gaps)}</p>` : ''
+  return `<div class="report-zoom"><div class="report-zoom-screen">${head}<div class="report-zoom-fig">${figure(s, unit, id, cohort)}</div>${key}<div class="report-zoom-chart">${chart}</div></div>
+    <div class="report-zoom-more"><p class="report-note">Ngày UTC. <span class="report-hover">Rê chuột lên biểu đồ để xem số từng ngày. </span>Số từng ngày có ở bảng dưới.</p>${note}${gap}${marks}${dayTable(s, unit, cohort, n)}</div></div>`
 }
 
 function markersFor(v: View, app: string, from: string): Marker[] {
@@ -193,8 +208,26 @@ function markersFor(v: View, app: string, from: string): Marker[] {
   return [...byDay].map(([day, labels]) => ({ day, label: labels.length > 4 ? `${labels.slice(0, 4).join(', ')} +${labels.length - 4}` : labels.join(', ') }))
 }
 
-/** Detail page: app tabs, one line on how to read the charts, then one board of chart panels with a heading
- *  row per metric group (4 a row on a PC, 3 on a laptop, 2 on a tablet, 1 on a phone). */
+/** Spans on a 12-column track for the `n` cards of a group where the board has `max` columns. The columns are balanced
+ *  (rows = ceil(n / max), columns = ceil(n / rows): 4 cards are 2×2 at 3 columns, not 3 + 1), and the last row's cards share
+ *  the row between them, so no row ends in a hole (audit DASH-14). 12 divides by 1 to 4. */
+export function spans(n: number, max: number) {
+  const cols = Math.ceil(n / Math.ceil(n / max)), tail = n % cols || cols
+  return Array.from({ length: n }, (_, i) => 12 / (i >= n - tail ? tail : cols))
+}
+
+/** The cards of one group in a grid of their own, each cell carrying its span at 2, 3 and 4 board columns (--s2, --s3, --s4). */
+function cardGrid(cards: string[]) {
+  const [s2, s3, s4] = [2, 3, 4].map(m => spans(cards.length, m))
+  return `<div class="report-cards">${cards.map((c, i) => `<div class="report-cell" style="--s2:${s2[i]};--s3:${s3[i]};--s4:${s4[i]}">${c}</div>`).join('')}</div>`
+}
+
+const groupId = (g: string) => `report-grp-${g}`
+/** A heading row the jump chips point at. */
+const head = (g: string, title: string, note = '') => boardHead(title, note).replace('class="board-head"', `class="board-head" id="${groupId(g)}"`)
+
+/** Detail page: app tabs, a row of chips that jump to a group (the page is 46 charts long), one line on how to read the
+ *  charts, then one board: a heading row per metric group and its charts in a balanced grid. */
 function detailPage(v: View, app: string) {
   const a = APPS.find(x => x.key === app)!
   const last = lastDay(v.db, app)
@@ -204,20 +237,23 @@ function detailPage(v: View, app: string) {
   const group = (g: MetricDef['group']) => {
     const cards = metricsFor(app).filter(m => m.group === g).map(m => ({ m, s: series(m, facts, days) })).filter(x => x.s.values.some(y => y != null))
     const card = (x: (typeof cards)[number]) => chartCard(app, x.m.label, x.m.unit, x.s, x.m.id, x.m.note, markers)
-    if (g !== 'ads') return cards.length ? boardHead(GROUP_LABEL[g]) + cards.map(card).join('') : ''
-    // Ads: the three overall charts, then the 15 per-format ones under their own heading (one format a row at 3 columns)
+    if (g !== 'ads') return cards.length ? head(g, GROUP_LABEL[g]) + cardGrid(cards.map(card)) : ''
+    // Ads: the three overall charts, then the 15 per-format ones folded away (closed: a third of the page, rarely what the owner came for)
     const all = cards.filter(x => x.m.base !== 'fmt._ran'), fmt = cards.filter(x => x.m.base === 'fmt._ran')
-    return (all.length ? boardHead(GROUP_LABEL.ads) + all.map(card).join('') : '')
-      + (fmt.length ? boardHead('Ads theo format', 'Số lượt, eCPM và tỉ trọng doanh thu của từng format.') + fmt.map(card).join('') : '')
+    const fold = fmt.length ? `<details class="report-fold"${all.length ? '' : ` id="${groupId('ads')}"`}><summary><h2>Ads theo format</h2><span class="muted">${fmt.length} biểu đồ: số lượt, eCPM và tỉ trọng doanh thu của từng format</span></summary>${cardGrid(fmt.map(card))}</details>` : ''
+    return (all.length ? head('ads', GROUP_LABEL.ads) + cardGrid(all.map(card)) : '') + fold
   }
   const { cells, last: cl } = loadCohort(v.db, app, days[0])
   const coh = COHORT.map(d => ({ d, s: cohortSeries(d, cells, cl, days, facts) })).filter(x => x.s.values.some(y => y != null))
-  const cohort = coh.length ? boardHead('Giữ chân và LTV theo ngày cài', 'Retention Dn: user mở app ngày thứ N ÷ user cài ngày đó (first_open); app Kotlin lệch ±1 ngày quanh nửa đêm UTC. LTV: doanh thu ads cộng dồn ÷ user cài ngày đó.')
-    + coh.map(x => chartCard(app, x.d.label, x.d.unit, x.s, x.d.id, '', [], true)).join('') : ''
+  const cohort = coh.length ? head('ret', 'Giữ chân và LTV theo ngày cài', 'Retention Dn: user mở app ngày thứ N ÷ user cài ngày đó (first_open); app Kotlin lệch ±1 ngày quanh nửa đêm UTC. LTV: doanh thu ads cộng dồn ÷ user cài ngày đó.')
+    + cardGrid(coh.map(x => chartCard(app, x.d.label, x.d.unit, x.s, x.d.id, '', [], true))) : ''
+  // what leads: users and money, then retention, then the ad detail, crashes and the app's own events
+  const parts = [['user', GROUP_LABEL.user, group('user')], ['biz', GROUP_LABEL.biz, group('biz')], ['ret', 'Giữ chân', cohort], ['ads', GROUP_LABEL.ads, group('ads')],
+    ['tech', GROUP_LABEL.tech, group('tech')], ['app', GROUP_LABEL.app, group('app')]] as const
+  const jump = `<nav class="report-jump" aria-label="Nhảy tới nhóm biểu đồ">${parts.filter(p => p[2]).map(([g, label]) => `<a href="#${groupId(g)}">${esc(label)}</a>`).join('')}</nav>`
   const legend = '<div class="legend" aria-hidden="true"><span><i class="raw"></i>theo ngày</span><span><i class="s1"></i>MA7</span><span><i class="s2"></i>MA28</span></div>'
   const lede = `<div class="report-lede"><p>Ngày UTC, số đến hết ${esc(last)}. Vạch nhỏ dưới trục là ngày publish RC hoặc ra bản mới. <span class="report-hover">Rê chuột lên biểu đồ để xem số từng ngày.</span> Bấm vào biểu đồ để xem toàn màn hình và chọn khoảng ngày.</p>${legend}</div>`
-  // what leads: users and money, then retention, then the ad detail, crashes and the app's own events
-  return `<div class="report-page">${nav}${lede}${board(group('user') + group('biz') + cohort + group('ads') + group('tech') + group('app'))}</div>`
+  return `<div class="report-page">${nav}${jump}${lede}${board(parts.map(p => p[2]).join(''))}</div>`
 }
 
 export const report: Module<ReportData> = {
@@ -252,6 +288,7 @@ export const report: Module<ReportData> = {
     await step(runs, 'Crashlytics theo ngày', signal, () => crashDays(db, now, 3, signal), crashFresh)
     await step(runs, 'Mốc RC', signal, () => rcEvents(db, signal))
     const failed = runs.filter(r => !r.ok)
+    // " · " stays the separator of the stored text: plainError (Hôm nay's alert) and Theo dõi's list split on it. Report's own panel says it with plainError
     if (failed.length) throw new Error(failed.map(f => `${f.name}: ${f.error}`).join(' · '))
     return { runs }
   },
@@ -261,26 +298,34 @@ export const report: Module<ReportData> = {
   panel(s, v) {
     const cols = [['dau', 'DAU'], ['new', 'User mới'], ['iaa', 'Doanh thu ads'], ['arpdau', 'ARPDAU'], ['d1', 'Retention D1'], ['crash_free', 'Crash-free']] as const
     const tail = <T,>(xs: T[]) => xs.slice(-30)
-    const rows = APPS.map(a => {
-      const sm = appSummary(v, a.key)
+    const sums = APPS.map(a => appSummary(v, a.key))
+    // D1 is by install day, so its day is not the row's day. One day for every app: say it once, in the column head ("cài 29/11"
+    // inside each cell was 106px in a 90px cell at 768 to 840); different days: each cell says its own, on a line of its own
+    const d1Days = [...new Set(sums.flatMap(sm => (h => h ? [h.day] : [])(sm && headline(sm.d1))))]
+    const d1Day = d1Days.length === 1 ? d1Days[0] : null
+    const rows = APPS.map((a, i) => {
+      const sm = sums[i]
       const name = `<th scope="row"><a href="/report/app/${esc(a.key)}">${esc(a.name)}</a>${sm ? `<span class="report-day">đến ${esc(ddmm(sm.last))}</span>` : ''}</th>`
       if (!sm) return `<tr class="report-none">${name}<td colspan="6" class="muted">Chưa có số.</td></tr>`
       return `<tr>${name}${cols.map(([id, label]) => {
         const k = id === 'd1' ? { unit: 'pct' as const, s: sm.d1 } : (x => x && { unit: x.m.unit, s: x.s })(sm.key.find(x => x.m.id === id))
         const h = k && headline(k.s)
-        if (!k || !h) return `<td class="num" data-label="${esc(label)}">—</td>`
+        const text = id === 'd1' && d1Day ? `${label}, cài ${ddmm(d1Day)}` : label // the phone layout has no column head: the label carries it
+        if (!k || !h) return `<td class="num" data-label="${esc(text)}">—</td>`
         const odd = id !== 'new' && id !== 'd1' && outlier(k.s.values) // same check as alerts()
-        return `<td class="num" data-label="${esc(label)}"><span class="report-v">${esc(fmtUnit(k.unit, h.v))}</span>
-          <span class="report-d">${delta(h.vsMa7, id, '') || '<span class="muted">—</span>'}${id === 'd1' ? ` <span class="muted">cài ${esc(ddmm(h.day))}</span>` : ''}</span>
+        return `<td class="num" data-label="${esc(text)}"><span class="report-v">${esc(fmtUnit(k.unit, h.v))}</span>
+          <span class="report-d">${delta(h.vsMa7, id, '') || '<span class="muted">—</span>'}</span>${id === 'd1' && !d1Day ? `<span class="report-day">cài ${esc(ddmm(h.day))}</span>` : ''}
           ${sparkline(tail(k.s.values), tail(k.s.ma7), `${label} ${a.name} 30 ngày; đường đậm là MA7`)}${odd ? pill('warn', 'Bất thường') : ''}</td>`
       }).join('')}</tr>`
     }).join('')
-    const err = s && !s.ok && s.at ? `<p class="report-err">${pill('warn', 'Lỗi')}<span>Lần chạy ${esc(ago(s.at, v.now))} lỗi: ${esc(cut(brief(s.error), 160))}. Số bên dưới là số đã lưu, đến ngày ghi ở từng app.</span></p>` : ''
+    // the run's error as the alerts say it (Vietnamese reason, pieces joined by commas), never the raw " · " of the stored text
+    const err = s && !s.ok && s.at ? `<p class="report-err">${pill('warn', 'Lỗi')}<span>Lần chạy ${esc(ago(s.at, v.now))} lỗi: ${esc(plainError(s.error, 90))}. Số bên dưới là số đã lưu, đến ngày ghi ở từng app.</span></p>` : ''
     const runs = s?.data?.runs ?? []
     const foot = `<div class="report-foot"><p>Đường nhỏ là 30 ngày, nét đậm là MA7. Bất thường: ngoài khoảng MA28 ± 2σ. Chạy mỗi ngày lúc 07:05.</p>${runs.length
       ? `<div class="report-runs"><span class="muted">Lần lấy số ${esc(ago(s?.dataAt, v.now))}:</span>${runs.map(r => r.ok && r.error ? pill('mute', `${r.name}: chưa cấu hình`) : pill(r.ok ? 'ok' : 'bad', `${r.ok ? '✓' : '✗'} ${r.name}, ${Math.round(r.ms / 1000)} s`)).join('')}</div>` : ''}</div>`
-    return section(`Hôm qua của ${APPS.length} app`, `${err}<table class="report-sum"><thead><tr><th scope="col">App</th>${cols.map(([, l]) => `<th scope="col" class="num">${esc(l)}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table>${foot}`,
-      'Ngày UTC. Mũi tên: hôm qua so với MA7 của 7 ngày trước đó.', 'report', { span: 'all', cls: 'report-panel' })
+    const th = ([id, l]: readonly [string, string]) => `<th scope="col" class="num">${esc(l)}${id === 'd1' && d1Day ? `<span class="report-day">cài ${esc(ddmm(d1Day))}</span>` : ''}</th>`
+    return section(`Hôm qua của ${APPS.length} app`, `${err}<table class="report-sum"><thead><tr><th scope="col">App</th>${cols.map(th).join('')}</tr></thead><tbody>${rows}</tbody></table>${foot}`,
+      'Ngày UTC. Mũi tên là thay đổi tương đối so với MA7 của 7 ngày trước đó, kể cả ở cột %: từ 15% xuống 12% là ▼20%.', 'report', { span: 'all', cls: 'report-panel' })
   },
 
   // Hôm nay: one tile per app, the figure the owner opens the hub for (DAU) with 30 days of shape behind it
@@ -309,9 +354,11 @@ export const report: Module<ReportData> = {
       for (const { m, s } of sm.key) {
         if (m.id === 'new') continue
         const h = headline(s)
-        if (m.id === 'iaa' && h?.vsMa7 != null && h.vsMa7 < -0.3) { out.push({ tone: 'bad', text: `${a.name}: doanh thu ads ${h.day} thấp hơn MA7 ${Math.round(-h.vsMa7 * 100)}%`, href: `/report/app/${a.key}` }); continue }
+        // deep link to the chart card the alert is about (chartCard's section id), not the top of a 46-chart page
+        const href = `/report/app/${encodeURIComponent(a.key)}#report-${m.id}`
+        if (m.id === 'iaa' && h?.vsMa7 != null && h.vsMa7 < -0.3) { out.push({ tone: 'bad', text: `${a.name}: ${m.label} ${ddmm(h.day)} thấp hơn ${num(-h.vsMa7 * 100)}% so với MA7 hôm trước`, href }); continue }
         const o = outlier(s.values)
-        if (o) out.push({ tone: 'warn', text: `${a.name}: ${m.label} ${fmtUnit(m.unit, s.values.at(-1))} ngoài khoảng MA28 ± 2σ (${o.z > 0 ? 'cao' : 'thấp'} bất thường)`, href: `/report/app/${a.key}` })
+        if (o) out.push({ tone: 'warn', text: `${a.name}: ${m.label} ${ddmm(s.days.at(-1)!)} là ${fmtUnit(m.unit, s.values.at(-1))}, ngoài khoảng MA28 ± 2σ (${o.z > 0 ? 'cao' : 'thấp'} bất thường)`, href })
       }
     }
     return out
@@ -322,14 +369,15 @@ export const report: Module<ReportData> = {
     handle: (req, v) => {
       const body = zoomPage(v, req.params.key, req.params.id, req.query.get('d'))
       const a = APPS.find(x => x.key === req.params.key)
-      return body ? { title: `${[...metricsFor(req.params.key), ...COHORT].find(x => x.id === req.params.id)!.label} · ${a!.name}`, body, bare: true }
-        : { title: 'Không có biểu đồ này', body: board(section('Report', empty('Không có biểu đồ này, hoặc app chưa có số.'), '', '', { span: 'all' })), status: 404 }
+      // noRefresh on the three read-only pages: the numbers change once a day, and a reload shut an open table and moved the page (audit DASH-06)
+      return body ? { title: `${[...metricsFor(req.params.key), ...COHORT].find(x => x.id === req.params.id)!.label} · ${a!.name}`, body, bare: true, noRefresh: true }
+        : { title: 'Không có biểu đồ này', body: board(section('Report', empty('Không có biểu đồ này, hoặc app chưa có số.'), '', '', { span: 'all' })), status: 404, noRefresh: true }
     },
   }, {
     method: 'GET', path: '/report/app/:key',
     handle: (req, v) => APPS.some(a => a.key === req.params.key)
-      ? { title: `Report · ${APPS.find(a => a.key === req.params.key)!.name}`, body: detailPage(v, req.params.key) }
-      : { title: 'Không có app này', body: board(section('Report', empty('Không có app này.'), '', '', { span: 'all' })), status: 404 },
+      ? { title: `Report · ${APPS.find(a => a.key === req.params.key)!.name}`, body: detailPage(v, req.params.key), noRefresh: true }
+      : { title: 'Không có app này', body: board(section('Report', empty('Không có app này.'), '', '', { span: 'all' })), status: 404, noRefresh: true },
   }],
 
   css: String.raw`
@@ -339,6 +387,7 @@ export const report: Module<ReportData> = {
 .report-sum { table-layout: fixed }
 .report-sum th, .report-sum td { white-space: normal }
 .report-sum thead th:first-child { width: 7rem }
+.report-sum thead th { vertical-align: bottom }
 .report-sum tbody th, .report-sum tbody td { padding-top: var(--space-sm); padding-bottom: var(--space-sm) }
 .report-sum tbody th { font-weight: 600 }
 .report-day { display: block; font-size: var(--text-xs); font-weight: 400; color: var(--muted) }
@@ -366,6 +415,8 @@ export const report: Module<ReportData> = {
   .report-sum tr > :first-child { padding-left: 0 } .report-sum tr > :last-child { padding-right: 0 }
   .report-sum thead th:first-child { width: 6rem }
 }
+/* "0,0522 US$" at 18px is 105px in a 96px cell at 768 (it was 99px and fit at 820): the figures drop to 15px on the narrowest tablets */
+@media (min-width: 48rem) and (max-width: 50.99rem) { .report-v { font-size: var(--text-md) } }
 @media (min-width: 80rem) { .report-sum thead th:first-child { width: 10rem } .report-v { font-size: var(--text-xl) } .report-sum svg.spark { height: 36px } }
 
 /* detail page: app tabs, the reading line, chart panels */
@@ -379,8 +430,28 @@ export const report: Module<ReportData> = {
 .report-apps a[aria-current="page"] { background: var(--accent-soft); color: var(--ink); font-weight: 600 }
 @media (hover: hover) { .report-apps a:not([aria-current]):hover { background: var(--paper-3); color: var(--ink) } }
 @media (min-width: 40rem) { .report-apps { justify-self: start; grid-auto-columns: auto } .report-apps a { padding: 0 var(--space-lg) } }
+/* jump chips: the page is 46 charts long. A scrolling row to the screen edge on a phone (the chip cut at the edge says there are more), wrapped from 40rem */
+.report-jump { display: flex; gap: var(--space-xs); overflow-x: auto; scrollbar-width: none; margin-inline: calc(-1 * var(--gutter)); padding: var(--space-3xs) var(--gutter) }
+.report-jump::-webkit-scrollbar { display: none }
+.report-jump a { flex: none; display: inline-flex; align-items: center; min-height: 40px; padding: 0 var(--space-md); border-radius: var(--radius-pill); box-shadow: inset 0 0 0 1px var(--rule-2);
+  color: var(--ink-2); font-size: var(--text-sm); font-weight: 500; text-decoration: none; white-space: nowrap; transition: background-color var(--dur-micro) var(--ease-out), color var(--dur-micro) var(--ease-out) }
+@media (hover: hover) { .report-jump a:hover { background: var(--paper-3); color: var(--ink) } }
+.report-jump a:focus-visible { outline-offset: -2px } /* the row scrolls, so it clips an outline drawn outside the chip */
+@media (min-width: 40rem) { .report-jump { flex-wrap: wrap; overflow: visible; margin-inline: 0; padding: 0 } }
+@media (pointer: coarse) { .report-jump a, .report-apps a, .report-zoom-back, .report-sum tbody th a { min-height: 44px } .report-sum tbody th a { display: inline-flex; align-items: center } }
 .report-lede { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-xs) var(--space-lg); font-size: var(--text-sm); color: var(--muted) }
 .report-lede p { flex: 1 1 28rem; max-width: 75ch }
+/* a group's charts: one cell each on a 12-column track; the cell's --s2/--s3/--s4 spans come from spans() in TS (balanced, no hole in the last row) */
+.report-cards { grid-column: 1 / -1; display: grid; gap: var(--gap); min-width: 0 }
+.report-cell { display: grid; min-width: 0 } /* the panel fills its cell, so the cards of a row are as tall as the tallest */
+@media (min-width: 48rem) { .report-cards { grid-template-columns: repeat(12, minmax(0, 1fr)) } .report-cell { grid-column: span var(--s2) } }
+@media (min-width: 80rem) { .report-cell { grid-column: span var(--s3) } }
+@media (min-width: 120rem) { .report-cell { grid-column: span var(--s4) } }
+/* the 15 per-format charts, folded: the summary reads as the group's heading row */
+.report-fold { grid-column: 1 / -1; margin-top: var(--space-md) }
+.report-fold > summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2xs) var(--space-sm); color: var(--ink) }
+.report-fold > summary::before { align-self: center }
+.report-fold > summary span { font-size: var(--text-sm); font-weight: 400 }
 .report-chart { container-type: inline-size; gap: var(--space-xs) }
 .report-chart .panel-head h2 { font-size: var(--text-md) }
 .report-fig { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2xs) var(--space-sm); font-size: var(--text-sm) }
@@ -409,6 +480,7 @@ export const report: Module<ReportData> = {
 .report-zoom-fig { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2xs) var(--space-md) }
 .report-zoom-fig .fig { font-size: var(--text-2xl) }
 .report-zoom-fig .report-deltas { display: flex; flex-wrap: wrap; gap: var(--space-2xs) var(--space-md) }
+.report-zoom-key { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3xs) var(--space-md); font-size: var(--text-xs); color: var(--muted) }
 .report-zoom-chart { flex: 1 1 auto; min-height: 12rem }
 .report-zoom-more { display: grid; gap: var(--space-sm); max-width: 60rem }
 .report-zoom-more h2 { font-size: var(--text-md); margin-top: var(--space-xs) }

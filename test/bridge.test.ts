@@ -5,8 +5,10 @@ import { openDb } from '../src/core/db.ts'
 import { bridgeFetch, initBridge, loggedOut, markSeen } from '../src/lib/bridge.ts'
 import { serveBridge } from '../src/modules/bridge/index.ts'
 import { APPS } from '../src/config.ts'
-import { appPaths, badBehavior, detailPct, moneyAfter, pctAfter, playAccounts, playRating } from '../src/modules/consoles.ts'
+import { appPaths, badBehavior, consoles, detailPct, moneyAfter, pctAfter, playAccounts, playRating, vitalsText } from '../src/modules/consoles.ts'
+import { crash } from '../src/modules/crash.ts'
 import { APP_SUBJECTS, parseFeed } from '../src/modules/gmail.ts'
+import { jira } from '../src/modules/jira.ts'
 
 test('bridge: a queued fetch reaches the "extension" and its result comes back; strangers are refused', async () => {
   const db = openDb(':memory:'); initBridge(db)
@@ -136,4 +138,32 @@ test('Play Ratings page, as read on 2026-11-19: the default rating is the number
   assert.equal(playRating(page('4.644').replace('star\nĐiểm đánh giá', 'Điểm đánh giá')), null) // layout changed: no guess
   assert.equal(playRating('4.644\nstar\nDefault Google Play rating'), 4.644)
   assert.equal(playRating('Điểm xếp hạng trung bình (28 ngày qua)'), null)
+})
+
+test('Hôm nay alert texts (owner 01/12): decimal comma, dd/mm, the metric at its threshold named first, a deep link to the panel', () => {
+  const NOW = Date.parse('2026-12-01T03:00:00Z'), v = { now: NOW } as any, slot = (data: unknown) => ({ ok: true, at: NOW, data }) as any
+  assert.equal(vitalsText({ crash: 0.06, anr: 0.47 }), 'ANR 0,47% chạm ngưỡng 0,47%; crash 0,06% (ngưỡng 1,09%)')
+  assert.equal(vitalsText({ crash: 0.9, anr: null }), 'crash 0,90% gần ngưỡng 1,09%; ANR chưa có số')
+  assert.deepEqual(consoles.alerts!(slot({ vitals: [{ key: 'k', account: '', crash: 0.06, anr: 0.47 }] }), v),
+    [{ tone: 'bad', text: 'Play vitals k: ANR 0,47% chạm ngưỡng 0,47%; crash 0,06% (ngưỡng 1,09%)', href: '/ops#consoles' }])
+  assert.deepEqual(crash.alerts!(slot([{ key: 'x', name: 'XCast', crashFreeUsers: 98.5 }]), v),
+    [{ tone: 'bad', text: 'XCast: crash-free 98,50% trong 24h, dưới ngưỡng 99%', href: '/ops#crash' }])
+  assert.deepEqual(jira.alerts!(slot({ issues: [{ key: 'AB-1', cat: 'todo', due: '2026-11-30', summary: 'Fix it' }] }), v),
+    [{ tone: 'warn', text: 'Jira AB-1 quá hạn 30/11: Fix it', href: '/develop#jira' }])
+})
+
+test('Play và AdMob panel: AdMob money with the unit after the figure, one line per failed source, no middle dot', () => {
+  const NOW = Date.parse('2026-12-01T03:00:00Z'), db = openDb(':memory:'); initBridge(db)
+  const html = consoles.panel!({ ok: true, at: NOW, dataAt: NOW, data: { vitals: [], admob: { today: 2190.4, yesterday: 32.32, month: null, lastMonth: 178000 } } } as any, { now: NOW, db } as any)
+  assert.match(html, /<dd class="big">2\.190 US\$<\/dd>/)
+  assert.match(html, /<dd class="big">32,32 US\$<\/dd>/)
+  assert.match(html, /<dd class="big">178\.000 US\$<\/dd>/)
+  assert.doesNotMatch(html, /\$\d/)
+  // both sides failed: the new "; " form and a run saved with the old " · " form each split into two lines
+  for (const error of ['Play: lỗi một; AdMob: lỗi hai', 'Play: lỗi một · AdMob: lỗi hai']) {
+    const err = consoles.panel!({ ok: false, at: NOW, error } as any, { now: NOW, db } as any)
+    assert.match(err, /<span class="src">Play Console<\/span> lỗi một<\/span>/)
+    assert.match(err, /<span class="src">AdMob<\/span> lỗi hai<\/span>/)
+    assert.doesNotMatch(err, / · /)
+  }
 })

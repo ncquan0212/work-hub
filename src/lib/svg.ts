@@ -36,7 +36,8 @@ const pathOf = (vals: (number | null)[], x: (i: number) => number, y: (v: number
   return d
 }
 
-export function lineChart(o: { days: string[]; series: Series[]; fmt: (v: number) => string; axisFmt?: (v: number) => string; markers?: Marker[]; title: string }) {
+// axisFmt also gets the axis top and step: a style picked per label ("10K" next to "5.000", "99,8%" next to "100%") reads as a bug
+export function lineChart(o: { days: string[]; series: Series[]; fmt: (v: number) => string; axisFmt?: (v: number, hi: number, step: number) => string; markers?: Marker[]; title: string }) {
   const { days, series, fmt } = o
   const axisFmt = o.axisFmt ?? fmt
   const sc = yScale(series, 4)
@@ -47,7 +48,7 @@ export function lineChart(o: { days: string[]; series: Series[]; fmt: (v: number
 
   const grid: string[] = []
   for (let v = lo; v <= hi + step / 2; v += step) {
-    grid.push(`<line class="grid" x1="${L}" x2="${W - R}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}"/><text x="${L - 6}" y="${(y(v) + 3).toFixed(1)}" text-anchor="end">${esc(axisFmt(v))}</text>`)
+    grid.push(`<line class="grid" x1="${L}" x2="${W - R}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}"/><text x="${L - 6}" y="${(y(v) + 3).toFixed(1)}" text-anchor="end">${esc(axisFmt(v, hi, step))}</text>`)
   }
   const xl = [0, Math.floor((days.length - 1) / 2), days.length - 1]
     .map(i => `<text x="${x(i).toFixed(1)}" y="${H - 8}" text-anchor="${i === 0 ? 'start' : i === days.length - 1 ? 'end' : 'middle'}">${esc(ddmm(days[i]))}</text>`)
@@ -69,7 +70,7 @@ export function lineChart(o: { days: string[]; series: Series[]; fmt: (v: number
   // hover: one band per day, native tooltip listing every series
   const band = (W - L - R) / Math.max(1, days.length - 1)
   const hits = days.map((d, i) => {
-    const vals = series.map(s => `${s.label}: ${s.values[i] == null ? '—' : fmt(s.values[i]!)}`).join(' · ')
+    const vals = series.map(s => `${s.label}: ${s.values[i] == null ? '—' : fmt(s.values[i]!)}`).join(', ')
     return `<rect class="hit" x="${(x(i) - band / 2).toFixed(1)}" y="${T}" width="${band.toFixed(1)}" height="${H - T - B}"><title>${esc(ddmm(d))} — ${esc(vals)}</title></rect>`
   }).join('')
 
@@ -80,7 +81,7 @@ export function lineChart(o: { days: string[]; series: Series[]; fmt: (v: number
 /** The full-screen chart (Report's zoom page). The plot stretches to whatever box CSS gives it (preserveAspectRatio
  *  none, strokes that do not scale) and the labels are HTML placed in %, so they keep their size on a phone held
  *  either way and on a 2560px screen. Same marks as lineChart, plus a tick about every tenth of the range. */
-export function bigChart(o: { days: string[]; series: Series[]; fmt: (v: number) => string; axisFmt?: (v: number) => string; markers?: Marker[]; title: string }) {
+export function bigChart(o: { days: string[]; series: Series[]; fmt: (v: number) => string; axisFmt?: (v: number, hi: number, step: number) => string; markers?: Marker[]; title: string }) {
   const { days, series, fmt } = o, n = days.length
   const sc = yScale(series, 5)
   if (n < 2 || !sc) return `<p class="muted">Chưa đủ số liệu để vẽ.</p>`
@@ -90,7 +91,7 @@ export function bigChart(o: { days: string[]; series: Series[]; fmt: (v: number)
   const pct = (v: number) => `${v.toFixed(2)}%`
   const ys: string[] = [], grid: string[] = []
   for (let v = lo; v <= hi + step / 2; v += step) {
-    ys.push(`<span style="top:${pct(py(v))}">${esc((o.axisFmt ?? fmt)(v))}</span>`)
+    ys.push(`<span style="top:${pct(py(v))}">${esc((o.axisFmt ?? fmt)(v, hi, step))}</span>`)
     grid.push(`<line class="grid" x1="0" x2="1000" y1="${(py(v) * 10).toFixed(1)}" y2="${(py(v) * 10).toFixed(1)}"/>`)
   }
   // ticks back from the last day, so the latest one is always labelled; every other one goes on a narrow screen
@@ -123,9 +124,12 @@ export function sparkline(values: (number | null)[], avg: (number | null)[], tit
   const x = (i: number) => (i * w) / (values.length - 1)
   const y = (v: number) => pad + (h - 2 * pad) * (1 - (v - lo) / (hi - lo))
   const path = (vals: (number | null)[]) => pathOf(vals, x, y)
-  const pts = avg.map((v, i) => [i, v] as const).filter((p): p is readonly [number, number] => p[1] != null && Number.isFinite(p[1]))
-  const area = pts.length >= 7 ? `<path class="area" d="M${x(pts[0][0]).toFixed(1)},${h}${pts.map(([i, v]) => `L${x(i).toFixed(1)},${y(v).toFixed(1)}`).join('')}L${x(pts.at(-1)![0]).toFixed(1)},${h}Z"/>` : ''
-  return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="${esc(title)}">${area}<path class="raw" d="${path(values)}"/><path class="s1" d="${path(avg)}"/></svg>`
+  // one soft area per unbroken run of the average, like the line itself (pathOf): one polygon over the whole series
+  // bridged a gap with a slope that is not in the data (audit DASH-11)
+  const runs: [number, number][][] = [[]]
+  avg.forEach((v, i) => v != null && Number.isFinite(v) ? runs.at(-1)!.push([i, v]) : runs.push([]))
+  const area = runs.filter(r => r.length >= 2).map(r => `M${x(r[0][0]).toFixed(1)},${h}${r.map(([i, v]) => `L${x(i).toFixed(1)},${y(v).toFixed(1)}`).join('')}L${x(r.at(-1)![0]).toFixed(1)},${h}Z`).join('')
+  return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="${esc(title)}">${area ? `<path class="area" d="${area}"/>` : ''}<path class="raw" d="${path(values)}"/><path class="s1" d="${path(avg)}"/></svg>`
 }
 
 export type XYSeries = { label: string; short?: string; cls: string; pts: (number | null)[] }

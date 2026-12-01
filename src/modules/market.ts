@@ -159,8 +159,8 @@ export const market: Module<MarketData> = {
   alerts(s) {
     const m = s?.data
     if (!m) return []
-    const out: Alert[] = m.service !== 'running' ? [{ tone: 'bad', text: `market-tool không chạy (${m.service})`, href: '/ops' }] : []
-    for (const w of m.warns) if (w.n24 && /send failed|aivote failed/.test(w.kind)) out.push({ tone: 'warn', text: `market-tool: ${w.kind} ×${w.n24} trong 24h`, href: '/ops' })
+    const out: Alert[] = m.service !== 'running' ? [{ tone: 'bad', text: `market-tool không chạy (${m.service})`, href: '/ops#market' }] : []
+    for (const w of m.warns) if (w.n24 && /send failed|aivote failed/.test(w.kind)) out.push({ tone: 'warn', text: `market-tool: ${w.kind} ×${w.n24} trong 24h`, href: '/ops#market' })
     return out
   },
 }

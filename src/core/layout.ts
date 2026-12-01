@@ -27,13 +27,14 @@ const bellLink = (b: Bell) => `<a class="bell" href="${esc(b.href)}" aria-label=
 // Phone labels where the full one does not fit a sixth of 360px
 const SHORT: Record<string, string> = { '/feedback': 'Phản hồi', '/ops': 'Vận hành' }
 
-export function layout(o: { title: string; body: string; nav: NavItem[]; active: string; now: number; refresh: boolean; noscriptRefresh?: boolean; bare?: boolean; css?: string; bell?: Bell }) {
+export function layout(o: { title: string; body: string; nav: NavItem[]; active: string; now: number; refresh: boolean; every?: number; noscriptRefresh?: boolean; live?: boolean; bare?: boolean; css?: string; bell?: Bell }) {
   const link = (n: NavItem, short: boolean) => `<a href="${esc(n.path)}"${n.path === o.active ? ' aria-current="page"' : ''}>${icon(n.path)}<span>${esc(short ? SHORT[n.path] ?? n.label : n.label)}</span>${n.badge ? `<span class="count" aria-label="${n.badge} việc cần để ý">${n.badge}</span>` : ''}</a>`
   const group = o.nav.find(n => n.path === o.active)
   // "Report · XRemote" on /report: the group is the crumb, the rest is the heading
   const prefix = group && o.active !== '/' ? `${group.label} · ` : ''
   const heading = prefix && o.title.startsWith(prefix) ? o.title.slice(prefix.length) : o.title
   const crumb = group && o.active !== '/' && heading !== group.label ? `<div class="crumb"><a href="${esc(group.path)}">${esc(group.label)}</a></div>` : ''
+  const every = o.every ?? 60
   const d = new Date(o.now)
   const time = d.toLocaleTimeString('vi-VN', { timeZone: TZ, hour: '2-digit', minute: '2-digit' })
   const date = d.toLocaleDateString('vi-VN', { timeZone: TZ, weekday: 'long', day: '2-digit', month: '2-digit' })
@@ -41,15 +42,16 @@ export function layout(o: { title: string; body: string; nav: NavItem[]; active:
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="description" content="Hub làm việc: số của 4 app, task với Claude, A/B, vận hành và phản hồi user.">
 <meta name="theme-color" content="#f5f6f8" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#101217" media="(prefers-color-scheme: dark)">
-${o.refresh ? '<meta http-equiv="refresh" content="60">' : o.noscriptRefresh ? '<noscript><meta http-equiv="refresh" content="60"></noscript>' : ''}<title>${esc(o.title)} · Work Hub</title>
+${o.refresh ? `<meta http-equiv="refresh" content="${every}">` : o.noscriptRefresh ? '<noscript><meta http-equiv="refresh" content="60"></noscript>' : ''}<title>${esc(o.title)} · Work Hub</title>
 <link rel="icon" href="/icon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="/icon.png">
-<style>${CSS}${o.css ?? ''}</style></head>${o.bare ? `<body class="bare"><main class="page">${o.body}</main></body></html>` : `<body>
+<style>${CSS}${o.css ?? ''}</style></head>${o.bare ? `<body class="bare"><main class="page" id="main" tabindex="-1">${o.body}</main></body></html>` : `<body>
+<a class="skip" href="#main">Tới nội dung</a>
 <header class="top"><div class="top-in">
 <a class="wordmark" href="/" aria-label="Work Hub, về trang Hôm nay">${MARK}Work Hub</a>
-<nav class="tabs" aria-label="Nhóm">${o.nav.map(n => link(n, false)).join('')}</nav>
-<div class="top-end">${o.bell ? bellLink(o.bell) : ''}<div class="clock"><span><b>${esc(time)}</b> ${esc(date)}</span><span class="clock-sync${o.refresh ? ' is-live' : ''}">${o.refresh ? 'Tự làm mới 1p' : 'Không tự làm mới'}</span></div></div>
+<nav class="tabs" aria-label="Điều hướng chính">${o.nav.map(n => link(n, false)).join('')}</nav>
+<div class="top-end">${o.bell ? bellLink(o.bell) : ''}<div class="clock"><span><b>${esc(time)}</b> ${esc(date)}</span><span class="clock-sync${o.refresh || o.live ? ' is-live' : ''}">${o.refresh ? every === 60 ? 'Tự làm mới mỗi phút' : `Tự làm mới mỗi ${every / 60} phút` : o.live ? 'Cập nhật trực tiếp' : 'Không tự làm mới'}</span></div></div>
 </div></header>
-<main class="page"><div class="page-head">${crumb}<h1>${esc(heading)}</h1></div>${o.body}</main>
-<nav class="dock" aria-label="Nhóm" style="--n:${o.nav.length}">${o.nav.map(n => link(n, true)).join('')}</nav>
+<main class="page" id="main" tabindex="-1"><div class="page-head">${crumb}<h1>${esc(heading)}</h1></div>${o.body}</main>
+<nav class="dock" aria-label="Điều hướng chính" style="--n:${o.nav.length}">${o.nav.map(n => link(n, true)).join('')}</nav>
 </body></html>`}`
 }

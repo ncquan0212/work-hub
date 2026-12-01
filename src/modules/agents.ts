@@ -165,9 +165,14 @@ type Data = ReturnType<typeof scan>
 const item = ([tone, label]: [Tone, string], title: string, meta: string[], quote?: string | null) =>
   `<li${label ? '' : ' class="agents-plain"'}>${label ? pill(tone, label) : '<span></span>'}<span class="agents-title">${esc(title)}</span><div class="agents-meta">${meta.map(m => `<span>${esc(m)}</span>`).join('')}</div>${quote ? `<p class="agents-quote">${esc(quote)}</p>` : ''}</li>`
 
-const group = (title: string, lines: string[]) => lines.length
+// the first `cap` lines show, the rest fold behind "Xem thêm N": eleven finished workflows made this panel the tallest on Vận hành
+const group = (title: string, lines: string[], cap = 5) => {
+  if (!lines.length) return ''
   // a group where no row has a chip drops the chip column, so its titles line up with the heading
-  ? `<h3>${esc(title)} <span class="agents-n">${lines.length}</span></h3><ul class="list agents-list${lines.every(l => l.startsWith('<li class="agents-plain"')) ? ' agents-nochip' : ''}">${lines.join('')}</ul>` : ''
+  const ul = (ls: string[]) => `<ul class="list agents-list${ls.every(l => l.startsWith('<li class="agents-plain"')) ? ' agents-nochip' : ''}">${ls.join('')}</ul>`
+  const rest = lines.slice(cap)
+  return `<h3>${esc(title)} <span class="agents-n">${lines.length}</span></h3>${ul(lines.slice(0, cap))}${rest.length ? `<details class="agents-more"><summary>Xem thêm ${rest.length}</summary>${ul(rest)}</details>` : ''}`
+}
 
 const CSS = String.raw`
 .agents-cols { display: grid; gap: var(--space-lg); min-width: 0 }
@@ -175,6 +180,7 @@ const CSS = String.raw`
 .agents-col { display: grid; gap: var(--space-xs); align-content: start; min-width: 0 }
 .agents-col > h3 { display: flex; align-items: baseline; gap: var(--space-xs); margin: var(--space-md) 0 0 }
 .agents-col > h3:first-child { margin-top: 0 }
+.agents-more { margin-top: var(--space-xs) }
 .agents-n { color: var(--muted); font-weight: 400; font-variant-numeric: tabular-nums }
 /* phone: pill and meta on one line, the title under them at full width; from 40rem the pills get their own column */
 .agents-list > li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-2xs) var(--space-sm); align-items: center }
@@ -234,10 +240,10 @@ export const agents: Module<Data> = {
     const runs = d.workflows.map(w => item(w.state === 'completed' ? ['mute', ''] : RUN[w.state === 'orphaned' && seen.has(w.runId) ? 'seen' : w.state] ?? ['mute', w.state], w.name,
       [w.project, w.state === 'running' || w.state === 'orphaned' ? `${w.done}/${w.started} agent` : `${w.agents ?? '?'} agent`, ago(w.lastAt ?? w.endedAt, v.now)],
       w.summary ? cut(w.summary, 200) : null))
-    const sessions = group('Chờ bạn', yours.map(session)) + group('Đang làm', live.map(session))
+    const sessions = group('Chờ bạn', yours.map(session), 6) + group('Đang làm', live.map(session), 4)
     return section(this.title, `${stale(s, v.now)}<div class="agents-cols">
       <div class="agents-col">${sessions || `<h3>Session</h3>${empty('Không có session nào trong 24 giờ qua.')}`}</div>
-      <div class="agents-col">${group('Workflow', runs) || `<h3>Workflow</h3>${empty('Không có workflow nào trong 24 giờ qua.')}`}</div></div>`, '24 giờ qua', 'agents', o)
+      <div class="agents-col">${group('Workflow', runs, 4) || `<h3>Workflow</h3>${empty('Không có workflow nào trong 24 giờ qua.')}`}</div></div>`, '24 giờ qua', 'agents', o)
   },
 
   alerts(s, v) {
@@ -245,9 +251,9 @@ export const agents: Module<Data> = {
     if (!d) return []
     const dev = developSessions(v.db), seen = seenRuns(v.db)
     return [
-      ...d.workflows.filter(w => w.state === 'orphaned' && !seen.has(w.runId)).map(w => ({ tone: 'warn' as const, text: `Workflow mồ côi: ${w.name} (${w.project})`, href: '/ops',
+      ...d.workflows.filter(w => w.state === 'orphaned' && !seen.has(w.runId)).map(w => ({ tone: 'warn' as const, text: `Workflow mồ côi: ${w.name} (${w.project})`, href: '/ops#agents',
         seen: `/ops/agents/seen?run=${encodeURIComponent(w.runId)}` })),
-      ...d.sessions.filter(x => x.state === 'silent' && !dev.has(x.sid)).map(x => ({ tone: 'warn' as const, text: `Session ${x.project} im lặng giữa lượt, ${ago(x.ts, v.now)}`, href: '/ops' })),
+      ...d.sessions.filter(x => x.state === 'silent' && !dev.has(x.sid)).map(x => ({ tone: 'warn' as const, text: `Session ${x.project} im lặng giữa lượt, ${ago(x.ts, v.now)}`, href: '/ops#agents' })),
     ]
   },
 
@@ -255,6 +261,6 @@ export const agents: Module<Data> = {
     // sessions whose turn ended or was cut in the last 12 h: they are waiting for the owner
     const dev = developSessions(v.db)
     return (s?.data?.sessions ?? []).filter(x => (x.state === 'waiting' || x.state === 'interrupted') && !dev.has(x.sid) && v.now - x.ts < 12 * 3_600_000).slice(0, 8)
-      .map(x => ({ text: `${x.project}: ${cut(x.title ?? x.prompt ?? x.sid.slice(0, 8), 80)}`, sub: x.state === 'interrupted' ? 'bị ngắt' : 'xong lượt, chờ bạn', at: x.ts, href: '/ops' }))
+      .map(x => ({ text: `${x.project}: ${cut(x.title ?? x.prompt ?? x.sid.slice(0, 8), 80)}`, sub: x.state === 'interrupted' ? 'bị ngắt' : 'xong lượt, chờ bạn', at: x.ts, href: '/ops#agents' }))
   },
 }

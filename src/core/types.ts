@@ -58,8 +58,8 @@ export type Req = {
 export type Upload = { field: string; name: string; data: Buffer }
 /** A route answers with a page body (wrapped in the shared layout), JSON, a redirect, or a stored file. */
 export type Res =
-  // bare: no brand row, tabs or dock (a chart's full-screen view); noscriptRefresh: reload every minute only without JavaScript
-  | { title: string; body: string; status?: number; noRefresh?: boolean; bare?: boolean; noscriptRefresh?: boolean }
+  // bare: no brand row, tabs or dock (a chart's full-screen view); noscriptRefresh: reload every minute only without JavaScript; live: the page updates itself by script (the clock says so, not "does not refresh")
+  | { title: string; body: string; status?: number; noRefresh?: boolean; every?: number /* seconds between reloads when it reloads, 60 by default */; bare?: boolean; noscriptRefresh?: boolean; live?: boolean }
   | { json: unknown; status?: number }
   | { redirect: string }
   | { file: Buffer; type: string } // a stored file (develop images); the route vouches for the type
@@ -84,6 +84,8 @@ export interface Module<D = any> {
   start?(db: DatabaseSync): void          // serve mode only: start the module's own service (e.g. the browser bridge port)
   panel?(s: Slot<D> | undefined, v: View): string   // section on its group page
   today?(s: Slot<D> | undefined, v: View): string   // optional summary block on Hôm nay
+  zone?: 'rail'       // its group-page panel goes in the narrow second stack beside the board (core/html.ts rail())
+  todayZone?: 'rail'  // same for its Hôm nay summary
   alerts?(s: Slot<D> | undefined, v: View): Alert[]
   waiting?(s: Slot<D> | undefined, v: View): Waiting[]
   routes?: Route[]

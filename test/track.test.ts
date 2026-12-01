@@ -459,3 +459,166 @@ test('XCast connect rate = cast_connected: in its runs\' D0 query; bản 1 skips
   assert.match(d0('xremote'), /'remote_tv_connected'/)
   assert.ok(METRICS.some(m => m.id === 'connect_cast' && m.apps?.join() === 'xcast'))
 })
+
+// ───────────── UI audit 2026-12-01 (Phase 0): TRK-2, TRK-9, TRK-10, CON-1, DASH-04, FB-2 ─────────────
+import { fmtM } from '../src/modules/track/view.ts'
+
+test('TRK-2: the run card says where the numbers stop and how old they are even when the refresh failed, "(1/4)" days, and that RC stopped the run', () => {
+  const db = openDb(':memory:'), now = T('2026-12-01T03:00:00Z')
+  initStore(db)
+  const rcv = db.prepare('insert into track_rcv (app, v, at, by, label, exps) values (?, ?, ?, ?, ?, ?)')
+  rcv.run('idol', 1, T('2026-11-01T00:00:00Z'), 'x', 'IL', '[]')
+  rcv.run('idol', 2, T('2026-11-07T13:36:01Z'), 'x', 'IL', JSON.stringify([{ id: 'abt_10', cond: 'General User', arms: ['Set1', 'Set2'], exposure: 100 }]))
+  rcv.run('idol', 3, T('2026-11-08T02:02:05Z'), 'x', 'IL', '[]') // dropped from the template: RC stopped it
+  const id = insertRun(db, { app: 'idol', kind: 'ab', name: 'abt_10', arms: ['Set1', 'Set2'], weights: [1, 1], start_at: T('2026-11-07T13:36:01Z'), end_at: null, source: 'rc', cond: 'General User', exp_id: 'abt_10', note: null, skey: null }, 'active', now, 'd1')!
+  db.prepare(`update track_runs set pulled_to = '2026-11-26', refreshed_at = ?, error = ? where id = ?`).run(now - 39 * 60_000, 'The operation was aborted', id)
+  const fact = db.prepare('insert into track_run_facts (run, arm, cohort, rd, key, value) values (?, ?, ?, ?, ?, ?)')
+  for (const [arm, ads] of [['Set1', 1500], ['Set2', 1700]] as const) { // one install day of data: "Ads / user" needs 4
+    fact.run(id, arm, '*', 0, 'session_start.users', 1000); fact.run(id, arm, '2026-11-08', 0, 'session_start.users', 500); fact.run(id, arm, '2026-11-08', 0, 'ad_revenue.n', ads)
+  }
+  const v = { now, db, csrf: 't' } as any
+  const html = boardPanel(undefined, v)
+  assert.match(html, /Số đến hết ngày 26\/11 \(UTC\), cũ 5 ngày/)       // the date survives the error
+  assert.match(html, /hết thời gian chờ nguồn/); assert.doesNotMatch(html, /The operation was aborted<\/span>/) // cause in words, original in the title
+  assert.match(html, /RC đã dừng đợt này lúc 09:02 08\/11 giờ VN/); assert.match(html, new RegExp(`action="/track/run/${id}/rc-times"`))
+  assert.match(html, /chưa đủ ngày \(1\/4\)/)
+  // a fresh run (yesterday's numbers, no error, RC still on it) says none of it
+  db.prepare(`update track_runs set pulled_to = '2026-11-30', error = null where id = ?`).run(id)
+  db.prepare('delete from track_rcv where v = 3').run() // RC never stopped it
+  const fresh = boardPanel(undefined, v)
+  assert.match(fresh, /Số đến hết ngày 30\/11 \(UTC\), làm mới/); assert.doesNotMatch(fresh, /cũ \d+ ngày|RC đã dừng|rc-times/)
+})
+
+test('CON-1: the collector error is one line per source, no dot joiner, the 429 and the timeout in Vietnamese', () => {
+  const db = openDb(':memory:'), now = T('2026-12-01T03:00:00Z')
+  initStore(db)
+  const err = 'RC XRemote: The operation was aborted due to timeout; Crashlytics XRemote: 429 RESOURCE_EXHAUSTED Quota exceeded for quota metric \'Read Requests per minute\''
+  const html = boardPanel({ ok: false, at: now - 3_600_000, error: err }, { now, db, csrf: 't' } as any)
+  assert.equal(html.match(/<li><span class="pill warn">Lỗi<\/span>/g)?.length, 2)
+  assert.match(html, /<span class="src">RC XRemote<\/span> <span title="[^"]*">hết thời gian chờ nguồn<\/span>/)
+  assert.match(html, /<span class="src">Crashlytics XRemote<\/span> <span title="[^"]*">vượt hạn mức đọc của nguồn \(429\)<\/span>/)
+  assert.ok(!html.includes(' · '))
+})
+
+test('TRK-9, TRK-10, DASH-04: version compare opens older as A and newer as B, says its chips are reference only, money has the unit after the figure', async () => {
+  const { defaultAB, cmpTable } = await import('../src/modules/track/version.ts')
+  // the two biggest groups, whatever their order in the list: 1.0.18 (the bigger one) is the older one, so it is A
+  assert.deepEqual(defaultAB([{ val: '1.0.18', users: 189_885 }, { val: '1.0.20', users: 145_131 }, { val: '1.0.9', users: 5 }]), { a: '1.0.18', b: '1.0.20' })
+  assert.deepEqual(defaultAB([{ val: '1.0.16', users: 900 }, { val: '1.0.9', users: 800 }]), { a: '1.0.9', b: '1.0.16' }) // numbers, not strings
+  const day = (n: number, rev: number) => ({ 0: { 'first_open.users': n, 'complete_onboard.users': n / 2, 'session_start.users': n, 'ad_revenue.n': n * 3, 'ad_revenue.rev': rev } })
+  const html = cmpTable('idol', g({ '2026-11-01': day(1000, 50) }), g({ '2026-11-01': day(1000, 60) }), '1.0.18', '1.0.20', '2026-11-01', '2026-11-07', '2026-11-07', new Set())
+  const rows = html.match(/<tr><th scope="row">/g)!.length
+  assert.ok(rows >= 3 && html.includes(`${rows} chỉ số được kiểm riêng từng cái ở p &lt; 0,05, không hiệu chỉnh`))
+  assert.match(html, /0,0500 US\$/); assert.doesNotMatch(html, /\$0|\$\d/)
+  assert.equal(fmtM({ unit: 'usd' }, 0.0522), '0,0522 US$'); assert.equal(fmtM({ unit: 'usd' }, 12.5), '12,50 US$')
+})
+
+test('FB-2: mail no configured app claims is split by the app in its subject, a name seen once stays in "App khác", identical mail merges as ×N', async () => {
+  const { gmail, otherApp } = await import('../src/modules/gmail.ts')
+  assert.deepEqual(['Feedback XTranslate', 'Feedback All Translate', 'Castix: TV Cast & Remote Support: TV connection', 'Clean X', 'Re: Feedback Tarova', 'User Feedback - Zed', ''].map(otherApp),
+    ['XTranslate', 'All Translate', 'Castix', 'Clean X', 'Tarova', 'Zed', null])
+  const mail = (subject: string, email: string, summary = 's') => ({ subject, summary, from: email, email, at: T('2026-12-01T01:00:00Z'), link: 'https://mail.example/1', app: null, topics: [] })
+  const mails = [mail('Feedback XTranslate', 'a@x.com'), mail('Feedback XTranslate', 'a@x.com'), mail('Feedback xtranslate', 'b@x.com'), mail('Clean X', 'c@x.com'), mail('Clean X', 'd@x.com'),
+    mail('Feedback Tarova', 't@x.com'), mail('Feedback Tarova', 't@x.com'), mail('hello there', 'e@x.com'), mail('Feedback Solo', 'f@x.com')]
+  const html = gmail.panel!({ ok: true, at: 0, data: { unread: 7, mails } }, { now: T('2026-12-01T03:00:00Z') } as any) as unknown as string
+  assert.match(html, /<h3>XTranslate <span class="muted">2<\/span><\/h3>/)  // 3 mails, 2 of them identical: 2 lines
+  assert.match(html, /<h3>Clean X <span class="muted">2<\/span><\/h3>/)
+  assert.match(html, /<h3>App khác <span class="muted">2<\/span><\/h3>/)    // "hello there" and "Feedback Solo": seen once each
+  assert.match(html, /<h3>Tarova <span class="muted">1<\/span><\/h3>/)     // the same mail twice is one line, and still an app seen twice
+  assert.ok(html.includes('×2') && html.includes('id="gmail-khac"'))
+})
+
+// ───────────── UI audit 2026-12-01 (Phase 3): TRK-1, TRK-4, TRK-5, TRK-7 + S13, TRK-8 ─────────────
+
+const sugg = (db: any, app: string, name: string, start: number, i: number) =>
+  insertRun(db, { app, kind: 'ab', name, arms: ['Set1', 'Set2'], weights: [1, 1], start_at: start, end_at: null, source: 'rc', cond: null, exp_id: null, note: null, skey: `s${i}` }, 'suggested', start)!
+const dismissRoute = track.routes!.find(r => r.method === 'POST' && r.path === '/track/run/:id/dismiss')!
+
+test('TRK-1: a run opens with its verdict (chip with a background even for "no difference", primary metric, B against A with interval, date); "(chính)" in forest and table', () => {
+  const db = openDb(':memory:'), start = T('2026-11-01T00:00:00Z')
+  initStore(db); initNotify(db)
+  const at = (t: string) => ({ now: T(t), db, csrf: 't', slot: () => undefined }) as any
+  const id = brainRun(db, 'AB', start, start)
+  feed(db, id, T('2026-11-05T12:00:00Z'), { Set1: [1000, 100, 300], Set2: [1000, 200, 600] })
+  // before the decision day: "Tạm thời", the day it concludes, no colour on the number
+  const verdict = (tone: string, word: string, label: string, when: string) =>
+    new RegExp(`<p class="track-verdict"><span class="pill ${tone}">${word}</span><b>${label}</b><span class="track-mv"><span class="delta [^"]*">▲100,0%</span><span class="track-ci">\\+\\d[^<]* đến \\+\\d[^<]*</span></span><span class="track-sub muted">${when}</span></p>`)
+  const now = at('2026-11-05T13:00:00Z'), page = runPage(now, getRun(db, id)!), card = boardPanel(undefined, now)
+  for (const h of [page, card]) assert.match(h, verdict('mute', 'Tạm thời: B tốt hơn', 'Retention D1', 'Kết luận từ ngày 10\\/11'))
+  // the card says the primary metric once, in the verdict line; its rows are the reference metrics
+  assert.ok(!card.includes('<span class="track-ml">Retention D1')); assert.ok(card.includes('<span class="track-ml">Chơi game (D0)'))
+  // the forest and the full table mark the primary row
+  assert.match(page, /<span class="track-fl">Retention D1 <span class="muted">\(chính\)<\/span><\/span>/)
+  assert.match(page, /<th scope="row">Retention D1 <span class="muted">\(chính\)<\/span><\/th>/)
+  assert.equal(page.match(/\(chính\)/g)!.length, 3) // forest label, its aria-label, table
+  // the LTV curve's axis has no unit ("0,0500 US$" crossed the card edge); its end labels and tooltips keep it
+  const axes = [...page.matchAll(/<div class="bc-y">([^]*?)<\/div>/g)].map(m => m[1])
+  assert.ok(axes.length >= 2 && axes.every(a => !a.includes('US$')), 'both curve axes are unit-free')
+  assert.match(page, /<title>[^<]*US\$/, 'the tooltip names the unit')
+  // decided: the chip takes the verdict's colour; "no clear difference" is a chip too, not grey words
+  feed(db, id, T('2026-11-10T01:00:00Z'), { Set1: [1000, 100, 300], Set2: [1000, 200, 600] })
+  const done = at('2026-11-10T02:00:00Z')
+  for (const h of [runPage(done, getRun(db, id)!), boardPanel(undefined, done)]) assert.match(h, verdict('ok', 'B tốt hơn', 'Retention D1', 'Đã kết luận ngày 10\\/11'))
+  const aa = brainRun(db, 'AA', start, start)
+  feed(db, aa, T('2026-11-10T01:00:00Z'), { Set1: [1000, 100, 300], Set2: [1000, 104, 300] })
+  const none = runPage(done, getRun(db, aa)!)
+  assert.match(none, /<p class="track-verdict"><span class="pill mute">Chưa thấy khác biệt<\/span><b>Retention D1<\/b>/)
+  // a suggestion has no verdict
+  const s = sugg(db, 'idol', 'abt_x', T('2026-11-09T00:00:00Z'), 1)
+  assert.ok(!runPage(done, getRun(db, s)!).includes('track-verdict'))
+})
+
+test('TRK-5: the 5 newest suggestions stay, the rest fold ("Cũ hơn"), grouped by app when many; each has an id and "Bỏ" lands on the next one', () => {
+  const db = openDb(':memory:'), now = T('2026-12-01T03:00:00Z')
+  initStore(db)
+  const apps = ['idol', 'brain', 'xremote']
+  const ids = Array.from({ length: 16 }, (_, i) => sugg(db, apps[i % 3], `sg${i}`, now - (i + 1) * DAY, i)) // newest first
+  const html = boardPanel(undefined, { now, db, csrf: 't' } as any)
+  const head = html.slice(html.indexOf('id="goi-y"'), html.indexOf('<details class="track-more">'))
+  assert.equal(head.match(/<li id="sg-\d+">/g)!.length, 5)
+  assert.deepEqual([...head.matchAll(/<li id="sg-(\d+)">/g)].map(m => Number(m[1])), ids.slice(0, 5))
+  assert.match(html, /<details class="track-more"><summary>Cũ hơn \(11\)<\/summary>/)
+  assert.equal(html.match(/<li id="sg-\d+">/g)!.length, 16)
+  // 11 older ones are many: one h3 per app, in the order of the config (xremote, idol, brain), each with its count
+  const more = html.slice(html.indexOf('<details class="track-more">'), html.indexOf('</details>', html.indexOf('<details class="track-more">')))
+  assert.deepEqual([...more.matchAll(/<h3>([^<]*) <span class="muted">(\d+)<\/span><\/h3>/g)].map(m => [m[1], m[2]]), [['XRemote', '4'], ['Idol Call', '4'], ['Brainova', '3']])
+  // few older ones: a plain folded list, no headings
+  const db2 = openDb(':memory:'); initStore(db2)
+  for (let i = 0; i < 8; i++) sugg(db2, 'idol', `n${i}`, now - (i + 1) * DAY, i)
+  const small = boardPanel(undefined, { now, db: db2, csrf: 't' } as any)
+  assert.match(small, /Cũ hơn \(3\)/); assert.ok(!small.includes('<h3>Idol Call'))
+  // "Bỏ": back to what took its place (the next, else the one before), never the panel's top while one is left
+  const go = (id: number) => (dismissRoute.handle({ params: { id: String(id) }, form: new URLSearchParams() } as any, { now, db: db2, csrf: 't' } as any) as { redirect: string }).redirect
+  const two = listRuns(db2, ['suggested']).map(r => r.id)
+  assert.equal(go(two[1]), `/track#sg-${two[2]}`)
+  assert.equal(getRun(db2, two[1])!.status, 'dismissed')
+  assert.equal(go(two.at(-1)!), `/track#sg-${two.at(-2)}`)
+  while (listRuns(db2, ['suggested']).length > 1) go(listRuns(db2, ['suggested'])[0].id)
+  assert.equal(go(listRuns(db2, ['suggested'])[0].id), '/track#goi-y') // nothing left
+})
+
+test('TRK-7, S13, TRK-8: one button style (the shared .btn), a lone card takes the row, no dashed suggestion bars, the recent list open for phones, TRK-4 table threshold', () => {
+  const db = openDb(':memory:'), now = T('2026-12-01T03:00:00Z')
+  initStore(db)
+  const rcv = db.prepare('insert into track_rcv (app, v, at, by, label, exps) values (?, ?, ?, ?, ?, ?)')
+  rcv.run('idol', 1, now - 20 * DAY, 'x', 'IL1', '[]'); rcv.run('idol', 2, now - 10 * DAY, 'x', 'IL2', '[]')
+  const sg = sugg(db, 'idol', 'sg', now - DAY, 1)
+  const a = brainRun(db, 'run A', now - 6 * DAY, now)
+  const v = { now, db, csrf: 't', slot: () => undefined } as any
+  let html = boardPanel(undefined, v)
+  assert.ok(html.includes(`<a class="btn ghost" href="/track/run/${sg}/edit">Sửa</a>`) && html.includes('<a class="btn" href="/track/run/new">Ghi đợt mới</a>'))
+  assert.ok(runPage(v, getRun(db, a)!).includes(`<a class="btn ghost" href="/track/run/${a}/edit">Sửa</a>`))
+  assert.ok(!html.includes('track-btn') && !track.css!.includes('.track-btn'))
+  assert.match(html, /class="panel track-card track-solo"/)
+  assert.ok(!html.includes('s-suggested') && !track.css!.includes('s-suggested')) // the suggestion is listed above, not drawn as a bar
+  assert.match(html, /<a class="track-bar s-active" href="\/track\/run\/\d+"/)
+  assert.match(html, /<div class="track-recent-open"><h3>Các mốc gần đây<\/h3><ul><li>/); assert.match(html, /<details class="track-recent"><summary>Các mốc gần đây<\/summary>/)
+  brainRun(db, 'run B', now - 5 * DAY, now)
+  html = boardPanel(undefined, v)
+  assert.equal(html.match(/track-solo/g), null) // two cards sit side by side
+  assert.match(boardPanel(undefined, { now, db: (() => { const d = openDb(':memory:'); initStore(d); return d })(), csrf: 't' } as any), /track-card track-solo/) // so does the empty one
+  // TRK-4: the six-column table needs ~53rem, so it restacks below 54rem (a 46rem box at 820 was cut), and scrolls if still too wide
+  assert.match(track.css!, /@container \(max-width: 53\.99rem\)/)
+  assert.match(track.css!, /\.track-cmp \{[^}]*overflow-x: auto/)
+  assert.match(track.css!, /\.track-solo \{ grid-column: 1 \/ -1 \}/)
+})

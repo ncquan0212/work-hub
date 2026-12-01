@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { HOME } from '../config.ts'
-import { ago, clock, cut, empty, esc, num, pill, section, stale, until } from '../core/html.ts'
+import { ago, clock, cut, empty, esc, num, pill, section, stale, until, usd } from '../core/html.ts'
 import { NotConfigured, type Alert, type Module, type Slot } from '../core/types.ts'
 import { binary } from '../lib/claude.ts'
 import { childEnv } from '../runner/runner.ts'
@@ -84,8 +84,10 @@ export function usageLine(s: Slot<Usage> | undefined, now: number) {
   // a pill per limit, coloured by the alert thresholds (owner 17/11: "cho hiện thành các pill"); the words after all of them,
   // so in the narrow Trạng thái card the pills wrap together and the text follows
   const pills = ls.map(l => pill(tone(l), `${l.label} ${l.locked ? 'bị khoá' : `${l.percent}%`}`)).join('')
-  const reset = ls[0].resetsAt ? `${ls[0].label.toLowerCase()} reset ${clock(ls[0].resetsAt)}, ` : ''
-  return `<p class="usage-line"><a href="/ops#usage">Usage Claude</a>${pills}<span class="muted">${esc(reset)}lấy ${esc(ago(s!.data!.fetchedAt, now))}${s!.ok ? '' : ', lần lấy cuối lỗi'}</span></p>`
+  const reset = ls[0].resetsAt ? `${ls[0].label.toLowerCase()} reset ${clock(ls[0].resetsAt)}` : ''
+  // "lấy 3 phút trước" is for the tooltip: the line is only worth a second look when the last fetch failed
+  const ageNote = `lấy ${ago(s!.data!.fetchedAt, now)}`
+  return `<p class="usage-line" title="${esc(ageNote)}"><a href="/ops#usage">Usage Claude</a>${pills}<span class="muted">${esc(reset)}${s!.ok ? '' : `${reset ? ', ' : ''}${esc(ageNote)}, lần lấy cuối lỗi`}</span></p>`
 }
 
 const CSS = String.raw`
@@ -104,7 +106,7 @@ const CSS = String.raw`
 `
 
 export const usage: Module<Usage> = {
-  id: 'usage', title: 'Usage Claude', group: 'ops', every: 60, timeout: 40, css: CSS,
+  id: 'usage', title: 'Usage Claude', group: 'ops', zone: 'rail', every: 60, timeout: 40, css: CSS,
 
   collect: ({ signal }) => refresh(binary(), join(HOME, '.claude.json'), signal),
 
@@ -119,7 +121,8 @@ export const usage: Module<Usage> = {
         ${l.locked && on ? `<p class="bad-t">Bị khoá: ${esc(cut(l.locked, 120))}</p>` : ''}</li>`
     }).join('')
     const x = d.extra
-    const extra = x ? `<p class="sub">Credit dùng thêm: ${x.enabled ? 'bật' : 'tắt'}, đã dùng ${esc(num(x.used, 2))} trên hạn mức ${esc(num(x.limit, 2))} ${esc(x.currency)}</p>` : ''
+    const cash = (n: number) => x!.currency === 'USD' ? usd(n, 2) : `${num(n, 2)} ${x!.currency}`
+    const extra = x ? `<p class="sub">Credit dùng thêm: ${x.enabled ? 'bật' : 'tắt'}, đã dùng ${esc(cash(x.used))} trên hạn mức ${esc(cash(x.limit))}</p>` : ''
     const why = d.text ? `<details class="usage-why"><summary>Vì sao tốn (các session trên máy này)</summary><pre>${esc(d.text)}</pre></details>` : ''
     return section(this.title, `${stale(s, v.now)}<ul class="usage-list">${rows}</ul>${extra}
       <p class="sub muted">Lấy lúc ${esc(clock(d.fetchedAt))}, ${esc(ago(d.fetchedAt, v.now))}</p>${why}`, 'cả tài khoản, mọi máy', 'usage')

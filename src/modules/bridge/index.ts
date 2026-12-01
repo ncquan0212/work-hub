@@ -77,7 +77,7 @@ function startServer(db: DatabaseSync) {
 }
 
 export const bridge: Module = {
-  id: 'bridge', title: 'Trình duyệt (extension)', group: 'ops',
+  id: 'bridge', title: 'Trình duyệt (extension)', group: 'ops', zone: 'rail',
 
   init: initBridge,
   start: startServer,
@@ -128,7 +128,7 @@ export const bridge: Module = {
   alerts(_s, v) {
     return (Object.keys(PROFILES) as Profile[]).filter(hasProfile).flatMap(p => {
       const seen = v.db.prepare('select at from bridge_seen where profile = ?').get(p) as { at: number } | undefined
-      return seen && v.now - seen.at > 30 * 60_000 ? [{ tone: 'warn' as const, text: `Extension ở ${PROFILES[p]} im lặng ${ago(seen.at, v.now)}`, href: '/ops' }] : []
+      return seen && v.now - seen.at > 30 * 60_000 ? [{ tone: 'warn' as const, text: `Extension ở ${PROFILES[p]} im lặng ${ago(seen.at, v.now)}`, href: '/ops#bridge' }] : []
     })
   },
 }

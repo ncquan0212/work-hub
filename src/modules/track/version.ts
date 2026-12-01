@@ -2,8 +2,8 @@
 // beside the comparison runs: /track/version. Moved from index.ts unchanged.
 import type { DatabaseSync } from 'node:sqlite'
 import { APPS } from '../../config.ts'
-import { DEFAULT_APP } from './runs.ts'
-import { board, empty, esc, pill, section } from '../../core/html.ts'
+import { DEFAULT_APP, verCmp } from './runs.ts'
+import { board, ddmm, empty, esc, pill, section, usd } from '../../core/html.ts'
 import type { Tone, View } from '../../core/types.ts'
 import { addDays, utcDay } from '../../lib/days.ts'
 import { CMP, compare, totals, type CmpDef, type GroupFacts } from './compare.ts'
@@ -44,7 +44,14 @@ const n0 = (x: number) => x.toLocaleString('vi-VN')
 
 function fmt(d: CmpDef, v: number | null) {
   if (v == null || !Number.isFinite(v)) return '—'
-  return d.unit === 'pct' ? `${vi(v * 100, v < 0.1 ? 2 : 1)}%` : d.unit === 'usd3' ? `$${vi(v, 4)}` : vi(v, 2)
+  return d.unit === 'pct' ? `${vi(v * 100, v < 0.1 ? 2 : 1)}%` : d.unit === 'usd3' ? usd(v, 4) : vi(v, 2)
+}
+
+/** The two arms to open the page with: the two biggest groups, older as A (the baseline) and newer as B, as on the run
+ *  page ("B so với A" reads new against old). Opened by size alone the older one landed in B and every sign read backwards. */
+export function defaultAB(sizes: { val: string; users: number }[]) {
+  const two = [...sizes].sort((x, y) => y.users - x.users).slice(0, 2).map(s => s.val).sort(verCmp)
+  return { a: two[0] ?? '', b: two.at(-1) ?? '' }
 }
 
 /** Two-sided sign test: the chance that B wins at least this many of `days` days (or loses as many) when A
@@ -73,9 +80,11 @@ export function cmpTable(app: string, a: GroupFacts | undefined, b: GroupFacts |
   const defs = CMP.filter(d => (!d.apps || d.apps.includes(app)) && (!opts.only || opts.only.includes(d.id)) && !(opts.noRetention && d.rd))
   const base = (g: GroupFacts | undefined) => totals(g, { ...CMP[0], num: 'first_open.users' }, from, to, to).den
   const baseA = base(a), baseB = base(b)
+  let shown = 0
   const rows = defs.map(d => {
     const r = compare(a, b, d, from, to, last, ran)
     if (!r.a.den && !r.b.den) return ''
+    shown++
     const c = verdict(r, d), t = c.tone === 'ok' ? 'ok-t' : c.tone === 'bad' ? 'bad-t' : 'muted'
     const lift = r.lift == null ? '<span class="muted">—</span>' : `<span class="delta ${t}">${r.lift > 0 ? '▲' : r.lift < 0 ? '▼' : ''}${vi(Math.abs(r.lift * 100), 1)}%</span>`
     return `<tr><th scope="row">${esc(d.label)}</th><td class="num track-a">${esc(fmt(d, r.a.value))}<span class="track-n${r.a.den !== baseA ? ' track-n-diff' : ''}">n=${n0(r.a.den)}</span></td>
@@ -85,11 +94,11 @@ export function cmpTable(app: string, a: GroupFacts | undefined, b: GroupFacts |
   if (!rows) return empty('Chưa có số cho khoảng này.')
   const size = (g: GroupFacts | undefined) => n0(totals(g, { ...CMP[0], num: 'first_open.users' }, from, to, to).den)
   return `<p class="track-pair"><span><b>A</b> <span class="tag">${esc(la)}</span> <span class="muted">${size(a)} user mới</span></span><span><b>B</b> <span class="tag">${esc(lb)}</span> <span class="muted">${size(b)} user mới</span></span></p>
-    <div class="track-cmp"><table><thead><tr><th scope="col">Chỉ số</th><th scope="col" class="num">A</th><th scope="col" class="num">B</th><th scope="col" class="num">B so với A</th><th scope="col">Kết luận</th><th scope="col">Căn cứ</th></tr></thead><tbody>${rows}</tbody></table></div>`
+    <div class="track-cmp"><table><thead><tr><th scope="col">Chỉ số</th><th scope="col" class="num">A</th><th scope="col" class="num">B</th><th scope="col" class="num">B so với A</th><th scope="col">Kết luận</th><th scope="col">Căn cứ</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <p class="track-sub muted">${shown} chỉ số được kiểm riêng từng cái ở p &lt; 0,05, không hiệu chỉnh khi so nhiều chỉ số cùng lúc: thế nào cũng có vài chip xanh hay đỏ do may rủi, nên chip chỉ để tham khảo.</p>`
 }
 
 const appName = (k: string) => APPS.find(a => a.key === k)?.name ?? k
-const ddmm = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}`
 const RULE = 'Kết luận khi p < 0,05: tỉ lệ dùng kiểm định z hai tỉ lệ, trung bình dùng kiểm định dấu trên số ngày B hơn A.'
 
 export function versionPage(v: View, q: URLSearchParams) {
@@ -98,17 +107,19 @@ export function versionPage(v: View, q: URLSearchParams) {
   const to = /^\d{4}-\d{2}-\d{2}$/.test(q.get('to') ?? '') ? q.get('to')! : last
   const from = /^\d{4}-\d{2}-\d{2}$/.test(q.get('from') ?? '') ? q.get('from')! : addDays(to, -13)
   const groups = loadGroups(v.db, app, 'ver', addDays(from, -1)), sizes = groupSizes(groups, from, to)
-  const a = sizes.some(s => s.val === q.get('a')) ? q.get('a')! : sizes[1]?.val ?? sizes[0]?.val ?? ''
-  const b = sizes.some(s => s.val === q.get('b')) ? q.get('b')! : sizes[0]?.val ?? ''
-  const opt = (sel: string) => sizes.map(s => `<option value="${esc(s.val)}"${s.val === sel ? ' selected' : ''}>${esc(s.val)} (${s.users.toLocaleString('vi-VN')} user mới)</option>`).join('')
+  const def = defaultAB(sizes)
+  const a = sizes.some(s => s.val === q.get('a')) ? q.get('a')! : def.a
+  const b = sizes.some(s => s.val === q.get('b')) ? q.get('b')! : def.b
+  const opt = (sel: string) => [...sizes].sort((x, y) => verCmp(y.val, x.val)).map(s => `<option value="${esc(s.val)}"${s.val === sel ? ' selected' : ''}>${esc(s.val)} (${s.users.toLocaleString('vi-VN')} user mới)</option>`).join('')
   const form = `<form method="get" action="/track/version" class="track-fields">
     <label>App<select name="app">${APPS.map(x => `<option value="${esc(x.key)}"${x.key === app ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
     <label>Version A<select name="a">${opt(a)}</select></label><label>Version B<select name="b">${opt(b)}</select></label>
     <label>Cài từ ngày<input type="date" name="from" value="${esc(from)}"></label><label>Đến ngày<input type="date" name="to" value="${esc(to)}"></label>
     <button type="submit">So sánh</button></form>`
-  const crash = (v.slot<TrackData>('track')?.data?.crashByVersion?.[app] ?? []).filter(c => c.version === a || c.version === b)
+  // A first, then B, as everywhere on the page (Crashlytics lists by users)
+  const crash = (v.slot<TrackData>('track')?.data?.crashByVersion?.[app] ?? []).filter(c => c.version === a || c.version === b).sort((x, y) => Number(x.version !== a) - Number(y.version !== a))
   const crashList = crash.length ? `<h3>Crash-free theo version</h3><p class="sub muted">FATAL, 14 ngày gần nhất, theo Crashlytics.</p>
-    <dl class="kv">${crash.map(c => `<div><dt><span class="tag">${esc(c.version)}</span></dt><dd><b>${c.crashFree == null ? '—' : `${vi(c.crashFree, 2)}%`}</b> <span class="muted">trên ${n0(c.users)} user</span></dd></div>`).join('')}</dl>` : ''
+    <dl class="kv">${crash.map(c => `<div><dt>${c.version === a ? 'A' : 'B'} <span class="tag">${esc(c.version)}</span></dt><dd><b>${c.crashFree == null ? '—' : `${vi(c.crashFree, 2)}%`}</b> <span class="muted">trên ${n0(c.users)} user</span></dd></div>`).join('')}</dl>` : ''
   const method = `<details class="track-method"><summary>Cách so sánh</summary><p>User cài mới trong khoảng đã chọn (ngày UTC), chia theo version lúc cài.</p><p>${RULE}</p>
     <p>Không so retention theo version: user cập nhật bản giữa chừng nên tử số chạy sang bản mới (cần funnel first_open mới tách đúng).</p></details>`
   return board(section('Chọn hai version', form + method, '', '', { cls: 'track-aside' })

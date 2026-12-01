@@ -10,7 +10,7 @@ import { ADB_DEVICES, APPS } from '../src/config.ts'
 import { openDb } from '../src/core/db.ts'
 import type { Req, Res, View } from '../src/core/types.ts'
 import { listNotes } from '../src/lib/notify.ts'
-import { build } from '../src/modules/build/index.ts'
+import { build, buildForm } from '../src/modules/build/index.ts'
 import { Builds, gradleError, installError } from '../src/modules/build/run.ts'
 import { getJob, gradleProject, initBuild, queueJob } from '../src/modules/build/store.ts'
 
@@ -153,4 +153,25 @@ test('build: messages, the Gradle project of an app, routes', () => {
   // the page renders before the first device check
   const bp = build.routes!.find(x => x.method === 'GET' && x.path === '/develop/build')!.handle({ method: 'GET', path: '/develop/build', params: {}, query: new URLSearchParams(), form: new URLSearchParams(), files: [] } as Req, v) as { body: string }
   assert.match(bp.body, /Đang build, xem/, 'the app with a queued build links to it')
+})
+
+test('build: with a device listed the page holds the port field and is not reloaded every minute; before the first check it is (S7)', () => {
+  const db = openDb(':memory:'); initBuild(db)
+  const get = (data?: object[]) => build.routes!.find(x => x.method === 'GET' && x.path === '/develop/build')!.handle({ method: 'GET', path: '/develop/build', params: {}, query: new URLSearchParams(), form: new URLSearchParams(), files: [] } as Req,
+    { now: Date.now(), db, csrf: 'c', slot: () => data ? { ok: true, at: 1, data } : undefined } as View) as { body: string; noRefresh?: boolean }
+  const down = get([{ name: 'Fold', ip: '100.64.0.9', ok: false, versions: {} }])
+  assert.match(down.body, /name="port"/); assert.equal(down.noRefresh, true, 'a number typed from the phone would be wiped by the reload')
+  assert.equal(get([{ name: 'Fold', ip: '100.64.0.9', ok: true, versions: {} }]).noRefresh, true, 'also folded under "Máy vừa khởi động lại?"')
+  const first = get(); assert.doesNotMatch(first.body, /name="port"/); assert.ok(!first.noRefresh, 'still checking the devices: the page follows')
+})
+
+test('build: the button is a ghost one, says "Build" on the Build page, and "chưa cài được" when no device answers (DEV-07, DEV-16)', () => {
+  const db = openDb(':memory:'); initBuild(db)
+  const app = APPS.find(a => a.repo && a.gradle)!
+  const form = (data?: object[], task?: number) => buildForm({ now: Date.now(), db, csrf: 'c', slot: () => data ? { ok: true, at: 1, data } : undefined } as View, app, task)
+  const up = [{ name: 'Fold', ip: '100.64.0.9', ok: true, versions: {} }], down = [{ name: 'Fold', ip: '100.64.0.9', ok: false, versions: {} }]
+  assert.match(form(up), /<button type="submit" class="ghost">Build<\/button>/, 'the device is named above the buttons on the Build page')
+  assert.match(form(up, 5), /class="ghost">Build và cài lên Fold<\/button>/, 'on a task page the button names it')
+  assert.match(form(down), /class="ghost">Build \(chưa cài được\)<\/button>/); assert.match(form(down, 5), /Build \(chưa cài được\)/, 'still pressable: the build makes the AAB for Play')
+  assert.match(form(), /class="ghost">Build<\/button>/, 'before the first device check it is not claimed to be down')
 })

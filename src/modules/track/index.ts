@@ -8,7 +8,7 @@ import { NotConfigured, type Alert, type Module, type Res } from '../../core/typ
 import { fromVnInput } from './runs.ts'
 import { collectAll, confirmRun, getRun, getState, initStore, insertRun, listRuns, releases, setStatus, updateRun, useRcTimes } from './store.ts'
 import { versionPage } from './version.ts'
-import { boardPanel, readForm, runForm, runPage, runStats } from './view.ts'
+import { boardPanel, readForm, runForm, runPage, runStats, suggestionOrder } from './view.ts'
 
 export { initStore, saveRan, saveTFacts } from './store.ts'
 export { signP } from './version.ts'
@@ -29,7 +29,7 @@ export const track: Module<TrackData> = {
   async collect({ now, signal, db }) {
     if (!APPS.length) throw new NotConfigured('chưa có app trong data/config.json')
     const errors = await collectAll(db, now, signal)
-    if (errors.length) throw new Error(errors.join(' · '))
+    if (errors.length) throw new Error(errors.join('; '))
     return { crashByVersion: getState(db, 'crash')?.info?.crash ?? {}, releases: releases(db, now) }
   },
 
@@ -65,7 +65,18 @@ export const track: Module<TrackData> = {
       return { redirect: `/track/run/${r.id}` }
     } },
     { method: 'POST', path: '/track/run/:id/rc-times', handle: (req, v): Res => { useRcTimes(v.db, Number(req.params.id)); return { redirect: `/track/run/${Number(req.params.id)}` } } },
-    { method: 'POST', path: '/track/run/:id/dismiss', handle: (req, v): Res => { const r = runOf(v, req.params.id); if (r?.status === 'suggested') setStatus(v.db, r.id, 'dismissed'); return { redirect: '/track#goi-y' } } },
+    // back to the suggestion that took its place (the next one, else the one before), not the top of a 30-item panel (TRK-5)
+    { method: 'POST', path: '/track/run/:id/dismiss', handle: (req, v): Res => {
+      const r = runOf(v, req.params.id)
+      let to = '/track#goi-y'
+      if (r?.status === 'suggested') {
+        const o = suggestionOrder(listRuns(v.db, ['suggested'])), all = [...o.head, ...o.older], i = all.findIndex(x => x.id === r.id)
+        const near = all[i + 1] ?? all[i - 1]
+        if (near) to = `/track#sg-${near.id}`
+        setStatus(v.db, r.id, 'dismissed')
+      }
+      return { redirect: to }
+    } },
     { method: 'POST', path: '/track/run/:id/end', handle: (req, v): Res => {
       const r = runOf(v, req.params.id)
       if (r?.status === 'active') setStatus(v.db, r.id, 'ended', v.now)
@@ -106,9 +117,14 @@ export const track: Module<TrackData> = {
 .track-ci { font-size: var(--text-xs); color: var(--muted) }
 .track-acts { flex-wrap: wrap; gap: var(--space-xs) }
 .track-acts form { display: contents }
-.track-btn { display: inline-flex; align-items: center; min-height: 44px; padding: 0 var(--space-md); border: 1px solid var(--rule-2); border-radius: var(--radius-pill); color: var(--ink); text-decoration: none; font-weight: 500 }
-.track-btn:hover { border-color: var(--accent) }
 .track-sugg > li { display: grid; gap: var(--space-2xs) }
+/* where "Bỏ" sends you back to: say which suggestion it is */
+.track-sugg > li:target { box-shadow: inset 3px 0 0 var(--accent); padding-left: var(--space-sm) }
+.track-more { margin-top: var(--space-xs); border-top: 1px solid var(--rule); padding-top: var(--space-xs) }
+.track-more > summary { min-height: 44px; display: flex; align-items: center }
+.track-more h3 { margin-top: var(--space-sm) }
+/* the answer of a run: chip, metric, B against A, when it concludes */
+.track-verdict { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2xs) var(--space-sm) }
 
 /* timeline */
 .track-timeline { --track-lane: 22px }
@@ -136,14 +152,15 @@ export const track: Module<TrackData> = {
 .track-tl-bars { position: relative }
 .track-bar { position: absolute; height: calc(var(--track-lane) - 4px); border-radius: 6px; background: var(--accent-soft); color: var(--ink); font-size: var(--text-xs); line-height: calc(var(--track-lane) - 4px); text-decoration: none; overflow: hidden; min-width: 6px }
 .track-bar span { display: block; padding: 0 var(--space-2xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
-.track-bar.s-active { background: var(--accent); color: var(--accent-ink) }
-.track-bar.s-suggested { background: transparent; border: 1px dashed var(--rule-2) }
+.track-bar.s-active { background: var(--accent-fill); color: var(--accent-ink) }
 .track-bar:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px }
 .track-bar-key { display: inline-block; width: 16px; height: 8px; border-radius: 3px; margin-right: var(--space-2xs); vertical-align: middle }
-.track-bar-key.s-active { background: var(--accent) }
-.track-bar-key.s-suggested { border: 1px dashed var(--rule-2) }
+.track-bar-key.s-active { background: var(--accent-fill) }
 .track-tl-legend { margin-top: var(--space-xs) }
-.track-recent ul { margin: var(--space-xs) 0 0; padding-left: var(--space-md); display: grid; gap: var(--space-2xs); font-size: var(--text-sm) }
+.track-recent ul, .track-recent-open ul { margin: var(--space-xs) 0 0; padding-left: var(--space-md); display: grid; gap: var(--space-2xs); font-size: var(--text-sm) }
+/* a phone gets the list open, wider screens the folded one (see timeline()) */
+.track-recent { display: none }
+@media (min-width: 40rem) { .track-recent { display: block } .track-recent-open { display: none } }
 
 /* run page: lift with interval, curves */
 .track-forest-axis { display: flex; justify-content: space-between; margin-left: min(40%, 12rem); font-size: var(--text-xs); color: var(--muted) }
@@ -160,7 +177,7 @@ export const track: Module<TrackData> = {
 .track-fpt.out.ok { border-color: var(--good) } .track-fpt.out.bad { border-color: var(--bad) }
 .track-fv { grid-column: 2; display: flex; flex-wrap: wrap; gap: 0 var(--space-xs); align-items: baseline; font-variant-numeric: tabular-nums }
 .track-xy { height: 13rem }
-.track-xy .bigchart { grid-template-columns: 3.25rem minmax(0, 1fr) 4.5rem }
+.track-xy .bigchart { grid-template-columns: 3.25rem minmax(0, 1fr) 6.5rem } /* end labels: "B 0,0606 US$" */
 .track-xy path.ta { stroke: var(--ink-2); stroke-width: 2; fill: none; stroke-dasharray: 5 3; stroke-linejoin: round }
 .track-xy path.tb, .track-xy path.t0 { stroke: var(--accent); stroke-width: 2.5; fill: none; stroke-linejoin: round }
 .track-xy path.t1 { stroke: var(--ink-2); stroke-width: 2; fill: none; stroke-dasharray: 5 3 }
@@ -180,12 +197,12 @@ export const track: Module<TrackData> = {
 .track-days table { margin-top: var(--space-xs) }
 .track-ev .track-how { display: block }
 
-/* B against A: a table in a wide box, two lines a metric in a narrow one */
-.track-cmp { container-type: inline-size; min-width: 0 }
+/* B against A: a table in a wide box (from 54rem), two lines a metric in a narrow one */
+.track-cmp { container-type: inline-size; min-width: 0; overflow-x: auto } /* a table that still does not fit scrolls instead of being cut at the screen edge (TRK-4) */
 .track-cmp tbody th { font-weight: 500; white-space: normal; min-width: 9rem }
 .track-n { display: block; font-size: var(--text-xs); color: var(--muted) }
 .track-ev { font-size: var(--text-xs); color: var(--muted) }
-@container (max-width: 39.99rem) {
+@container (max-width: 53.99rem) { /* the six columns need ~53rem: at 820 the box is 46rem and the last column ran off the screen */
   .track-cmp table, .track-cmp tbody { display: block }
   .track-cmp thead { display: none }
   .track-cmp tr { display: grid; grid-template-columns: auto auto auto minmax(0, 1fr) auto; align-items: baseline; gap: var(--space-2xs) var(--space-xs); padding: var(--space-sm) 0; border-top: 1px solid var(--rule) }
@@ -222,7 +239,7 @@ export const track: Module<TrackData> = {
 .track-aside .tag { white-space: normal; max-width: 100%; overflow-wrap: anywhere }
 
 /* board: no hole at any column count (panels that would sit alone take the row) */
-@media (min-width: 48rem) and (max-width: 79.99rem) { .track-aside, .track-other, .track-method-panel { grid-column: 1 / -1 } }
+@media (min-width: 48rem) and (max-width: 79.99rem) { .track-aside, .track-other, .track-method-panel, .track-solo { grid-column: 1 / -1 } }
 @media (min-width: 120rem) { .track-result { grid-column: span 3 } }
 `,
 }

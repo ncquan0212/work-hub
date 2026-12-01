@@ -30,7 +30,7 @@ const CSS = String.raw`
 `
 
 export const crash: Module<CrashRow[]> = {
-  id: 'crash', title: 'Crash 24h', group: 'ops', every: 30 * 60, timeout: 120, css: CSS,
+  id: 'crash', title: 'Crash 24h', group: 'ops', zone: 'rail', todayZone: 'rail', every: 30 * 60, timeout: 120, css: CSS,
 
   async collect({ now, signal }) {
     if (!APPS.length) throw new NotConfigured('chưa có app trong data/config.json')
@@ -74,7 +74,7 @@ export const crash: Module<CrashRow[]> = {
 
   alerts(s) {
     return (s?.data ?? []).filter(c => c.crashFreeUsers != null && c.crashFreeUsers < CRASH_FREE_MIN)
-      .map(c => ({ tone: 'bad' as const, text: `${c.name}: crash-free ${c.crashFreeUsers!.toFixed(2)}% trong 24h`, href: '/ops' }))
+      .map(c => ({ tone: 'bad' as const, text: `${c.name}: crash-free ${num(c.crashFreeUsers, 2)}% trong 24h, dưới ngưỡng ${CRASH_FREE_MIN}%`, href: '/ops#crash' }))
   },
 
   // Hôm nay: the tiles' language, compact: the lowest app as the figure, every app on a .kv line

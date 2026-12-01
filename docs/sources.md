@@ -113,7 +113,7 @@ Từng trang:
   biểu đồ của AdMob có số nhưng bảng thì không có dòng nào (20/11), nên Native CTR của Điểm KPI đọc ở chú thích biểu đồ
   CTR của báo cáo `admobNativeReport` (so theo App, tối đa 5 app).
 - **Gmail** (profile `publisher`): feed Atom `mail.google.com/mail/u/N/feed/atom`. Feed chỉ trả mail **chưa đọc** trong
-  inbox, 20 mail mới nhất. Mail được gán app theo `feedbackSubject`.
+  inbox, 20 mail mới nhất. Mail được gán app theo `feedbackSubject`; mail không app nào nhận được tách theo tên app trong tiêu đề (tên chỉ thấy một lần ở "App khác"), mail y hệt gộp thành ×N. Snippet của feed chỉ 150–350 ký tự: đoạn mẫu của form phản hồi (chỉ cắt khi mail có `Request#`) và đoạn đuôi `Request# Version: Source: Target:` được tách khỏi chữ của user (đuôi thành chip), mail có chữ của user xếp trước mail chỉ có đoạn mẫu.
 
 Đã cân nhắc và bỏ:
 - Profile riêng chạy headless: phải đăng nhập mới (Workspace bắt đăng nhập lại khoảng 14 ngày một lần), lộ dấu automation

@@ -45,9 +45,6 @@ const dm = (d: string, today: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}${d.
 
 // Scoped styles (docs/ui.md): every selector starts with .jira-, tokens only, mobile first.
 const CSS = String.raw`
-@media (min-width: 48rem) { .jira-panel { grid-column: 1 / -1 } }
-@media (min-width: 80rem) { .jira-panel { grid-column: span 2 } }
-@media (min-width: 120rem) { .jira-panel { grid-column: span 3 } }
 .jira-panel { container-type: inline-size }
 .jira-cols { display: grid; grid-template-columns: minmax(0, 1fr) }
 .jira-col { display: grid; gap: var(--space-sm); align-content: start; min-width: 0; padding: var(--space-md) 0 }
@@ -74,7 +71,7 @@ const CSS = String.raw`
 `
 
 export const jira: Module<JiraData> = {
-  id: 'jira', title: 'Jira', group: 'develop', every: 5 * 60, timeout: 150,
+  id: 'jira', title: 'Jira', group: 'develop', zone: 'rail', every: 5 * 60, timeout: 150,
   css: CSS,
 
   init: initBridge,
@@ -94,7 +91,7 @@ export const jira: Module<JiraData> = {
 
   panel(s, v) {
     const d = s?.data
-    if (!d) return section(this.title, `${stale(s, v.now)}${empty('Chưa đọc được Jira.')}`, '', '', { cls: 'jira-panel' })
+    if (!d) return section(this.title, `${stale(s, v.now)}${empty('Chưa đọc được Jira.')}`, '', 'jira', { span: 'all', cls: 'jira-panel' })
     const today = new Date(v.now).toISOString().slice(0, 10)
     const item = (i: Issue) => {
       const late = i.due && i.due < today && i.cat !== 'done'
@@ -110,12 +107,12 @@ export const jira: Module<JiraData> = {
         ${xs.length ? `<ul class="list">${xs.map(item).join('')}</ul>` : empty(c.none)}</div>`
     }
     return section(this.title, `${stale(s, v.now)}<div class="jira-cols">${COLS.map(col).join('')}</div>`,
-      `issue giao cho ${d.user}, đọc qua ${d.via === 'pat' ? 'PAT' : 'Chrome'}`, '', { cls: 'jira-panel' })
+      `issue giao cho ${d.user}, đọc qua ${d.via === 'pat' ? 'PAT' : 'Chrome'}`, 'jira', { span: 'all', cls: 'jira-panel' })
   },
 
   alerts(s, v): Alert[] {
     const today = new Date(v.now).toISOString().slice(0, 10)
     return (s?.data?.issues ?? []).filter(i => i.cat !== 'done' && i.due && i.due < today)
-      .map(i => ({ tone: 'warn', text: `Jira ${i.key} quá hạn ${i.due}: ${cut(i.summary, 60)}`, href: '/develop' }))
+      .map(i => ({ tone: 'warn', text: `Jira ${i.key} quá hạn ${dm(i.due!, today)}: ${cut(i.summary, 60)}`, href: '/develop#jira' }))
   },
 }

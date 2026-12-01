@@ -11,7 +11,7 @@ A/B test, tình trạng repo và phản hồi của user.
 | Trang | Đường dẫn | Bạn thấy gì |
 |---|---|---|
 | Hôm nay | `/` | Việc cần để ý (gom từ mọi trang), việc đang chờ bạn, số chính hôm qua của từng app |
-| Develop | `/develop` | Bảng task giữa bạn và AI: tạo task, trao đổi, bấm duyệt thì AI sửa repo. Issue Jira giao cho bạn |
+| Develop | `/develop` | Bảng task giữa bạn và AI: tạo task, trao đổi, bấm duyệt thì AI sửa repo; `/develop/all` tìm mọi task. Issue Jira giao cho bạn |
 | Report | `/report` | Số hằng ngày theo app (Databuckets, Crashlytics): biểu đồ, MA7/MA28, cờ bất thường. Điểm KPI theo bộ chỉ số công ty (3 thang IAA, Hybrid, IAP), chi tiết từng chỉ số ở `/report/kpi/<app>` |
 | Theo dõi | `/track` | So 2 version, A/B test theo nhóm user cài mới, kiểm SRM, kết luận |
 | Vận hành | `/ops` | Usage của tài khoản Claude, phiên AI đang chạy, git các repo, crash 24 giờ, Remote Config, Play Console, AdMob, thông báo |

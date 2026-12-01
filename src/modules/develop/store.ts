@@ -191,6 +191,17 @@ export function commandsFor(db: DatabaseSync, repo: string) {
   return other ? q.all(other.repo) as typeof own : own
 }
 
+/** Why the last turn the owner can see failed, for a task that waits on them; undefined when it did not fail, or the owner
+ *  has written since. The runner hands a failed turn back as "Chờ bạn" like any other (runner.ts), so the board and the
+ *  task page have to say it (plan §19, DEV-06). The hub's own idle compact (auto) is not one: the owner asked for nothing. */
+export function failedTurn(db: DatabaseSync, taskId: number): string | undefined {
+  const last = db.prepare(`select status, error, coalesce(ended_at, created_at) as at from develop_turns
+    where task_id = ? and auto = 0 and status in ('done', 'failed', 'cancelled') order by id desc limit 1`).get(taskId) as { status: string; error: string | null; at: number } | undefined
+  if (last?.status !== 'failed') return undefined
+  const since = db.prepare(`select 1 from develop_messages where task_id = ? and who = 'owner' and at > ? limit 1`).get(taskId, last.at)
+  return since ? undefined : last.error || 'không rõ lý do'
+}
+
 export const openTurn = (db: DatabaseSync, taskId: number) =>
   db.prepare(`select * from develop_turns where task_id = ? and status in ('queued', 'running', 'cancel') order by status = 'queued', id desc limit 1`).get(taskId) as Turn | undefined
 

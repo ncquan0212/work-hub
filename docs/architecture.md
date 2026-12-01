@@ -50,8 +50,9 @@ Một module khai báo những gì nó cần:
 | `init(db)` | Tạo bảng riêng, đặt tên `<id>_…` |
 | `start(db)` | Chỉ chạy khi serve: dịch vụ riêng của module (ví dụ cổng cầu nối 8788) |
 | `panel(slot, view)` | Phần hiện trên trang của nhóm |
+| `zone: 'rail'`, `todayZone: 'rail'` | Panel (hay khối trên Hôm nay) nằm ở vùng phụ cạnh bảng thay vì trong lưới chính: panel hẹp, ngắn, tham khảo. Xem [ui.md](ui.md) "Vùng chính và vùng phụ" |
 | `today`, `alerts`, `waiting` | Góp vào trang Hôm nay: khối tóm tắt, mục "Cần để ý", mục "Đang chờ bạn" |
-| `routes` | Trang chi tiết và form. Đường dẫn phải bắt đầu bằng `/<group>/` |
+| `routes` | Trang chi tiết và form. Đường dẫn phải bắt đầu bằng `/<group>/`. Một trang trả `noRefresh` (có form, hay số chỉ đổi mỗi ngày), `every` (giây giữa hai lần tự tải lại, mặc định 60) hay `live` (tự cập nhật bằng script) |
 | `css` | CSS riêng của module, selector bắt đầu bằng class mang id module; xem [ui.md](ui.md) |
 
 Core bảo đảm:
@@ -279,7 +280,7 @@ model rẻ, file giả, rồi ghi kết quả vào [decisions.md](decisions.md) 
   ở `data/vapid.json` (600, bí mật như các khoá khác). Chỉ nhận endpoint của dịch vụ đẩy thật (FCM, Mozilla, WNS,
   Apple; `PUSH_HOSTS`).
 - **Trình duyệt:** `/sw.js` (core, `src/core/sw.js`) hiện thông báo; bấm vào mở `/ops/notify/go/<id>` (đánh dấu đã
-  đọc rồi chuyển tới trang của thông báo). Trang `/ops/notify` có danh sách, nút bật và gửi thử (`push.js`).
+  đọc rồi chuyển tới trang của thông báo). Trang `/ops/notify` có danh sách chia ngày (lọc phía server bằng `?tone=bad,warn`), nút bật và gửi thử, và đánh dấu "(máy này)" ở danh sách máy (`push.js`; routes: `subscribe` trả id máy, `test`, `go/<id>`).
   Chuông trên thanh trên: module đặt `bell.href` trong `lib/notify.ts`, core đếm thông báo chưa đọc.
 
 ## Theo dõi: đợt so sánh (module `track`)

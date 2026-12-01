@@ -6,7 +6,9 @@
 //  - sending does not reload the page; the box empties, the draft is kept in this browser until the message is in;
 //  - the thread updates itself from /develop/task/:id/live: new messages, "Claude đang…", the panels, what the box
 //    offers (2 s while a turn is open, 15 s otherwise, slower in a background tab);
-//  - the view follows new messages when it is at the bottom, otherwise a button says there are new ones;
+//  - the view follows new messages when it is at the bottom (a reply taller than the reading area is read from its top),
+//    otherwise a button says there are new ones;
+//  - three polls in a row that fail (Tailscale or the Mac mini dropped): the page says it lost the connection;
 //  - a copy button on Claude's replies;
 //  - "/" at the start of the box lists the commands and skills claude offers in the task's repo (plan §12): filtered as
 //    the name is typed; arrows and Enter or Tab pick on a keyboard, a tap picks on a phone, Escape closes.
@@ -62,8 +64,14 @@
       if (!html) { el?.remove(); return !!el }
       if (!el) { place(html); return true }
       const f = el.contains(document.activeElement) ? document.activeElement : null
-      const key = f && (f.closest('form')?.getAttribute('action') ?? '') + '|' + (f.getAttribute('value') ?? '')
+      // a fold's summary has no form and no value: it is found again by its fold's name
+      const sumFold = f?.closest('summary')?.parentElement?.dataset?.fold
+      const key = !sumFold && f && (f.closest('form')?.getAttribute('action') ?? '') + '|' + (f.getAttribute('value') ?? '')
+      // a fold the owner opened (the status on a phone, earlier actions) stays open: the panel is rebuilt each time its numbers change
+      const opened = [...el.querySelectorAll('details[data-fold][open]')].map(d => d.dataset.fold)
       el.outerHTML = html
+      for (const k of opened) { const d = document.getElementById(elId)?.querySelector(`details[data-fold="${k}"]`); if (d) d.open = true }
+      if (sumFold) document.getElementById(elId)?.querySelector(`details[data-fold="${sumFold}"] > summary`)?.focus({ preventScroll: true })
       if (key) [...document.getElementById(elId)?.querySelectorAll('button, a') ?? []]
         .find(b => (b.closest('form')?.getAttribute('action') ?? '') + '|' + (b.getAttribute('value') ?? '') === key)?.focus({ preventScroll: true })
       return true
@@ -77,10 +85,18 @@
       const next = new DOMParser().parseFromString(html, 'text/html').getElementById('typing')
       if (!el || !next) { el?.remove(); (off ?? form).insertAdjacentHTML('beforebegin', html); return true }
       el.querySelector('p > span:last-child').replaceWith(next.querySelector('p > span:last-child'))
+      // the stop button: its words and whether it is there change with the turn (a stopping turn has none)
+      const stop = el.querySelector('.who form'), want = next.querySelector('.who form')
+      if (stop && !want) stop.remove()
+      else if (!stop && want) el.querySelector('.who').append(want)
+      else if (stop && want && stop.innerHTML !== want.innerHTML) stop.replaceWith(want)
       return true
     }
+    // the opened "Duyệt và làm" line is for one decision: left open it would be one tap from approving edits next time
+    const closeConfirm = () => form.querySelectorAll('details.develop-confirm[open]').forEach(d => { d.open = false })
     const setState = j => {
       if (j.state === 'closed') return location.reload() // closed elsewhere: the whole page changes
+      if (j.state !== 'reply') closeConfirm()
       state = j.state
       form.dataset.state = state; form.hidden = state === 'cancel'
       if (off) off.hidden = state !== 'cancel'
@@ -88,14 +104,30 @@
       if (seen.get('compose-note') !== j.note) { seen.set('compose-note', j.note); note.innerHTML = j.note }
     }
     const modeLabel = form.querySelector('.develop-mode summary b')
+    // polls that failed in a row. From 3 the bubble and the line under the box say so, instead of a "Claude đang…" that
+    // looks alive; the first good poll takes it back (a blip of one or two polls stays quiet)
+    let missed = 0
+    const LOST = 'Mất kết nối, đang thử lại'
+    const link = ok => {
+      const t = document.getElementById('typing')
+      if (ok) { if (missed >= 3) { say(''); t?.classList.remove('is-lost') } missed = 0; return }
+      if (++missed < 3) return
+      say(LOST)
+      const s = t?.querySelector('p > span:last-child')
+      // seen '' matches no hash: the next good poll puts the real line back
+      if (s && s.textContent !== LOST) { s.textContent = LOST; s.className = ''; t.classList.add('is-lost'); seen.set('typing', '') }
+    }
     const apply = (j, follow) => {
       const stick = follow || atBottom()
       // one answer per poll is in flight, and a message already shown is never added again
+      let firstNew = null // the first new reply of Claude's
       const fresh = j.messages.filter(h => { const m = /data-id="(\d+)"/.exec(h); return !m || !msgs.querySelector(`[data-id="${m[1]}"]`) })
       if (fresh.length) {
         msgs.querySelector(':scope > .empty')?.remove()
-        document.getElementById('latest')?.removeAttribute('id') // the batch carries the new #latest
+        // a batch of the hub's own notes carries no #latest (the newest message Claude or the owner wrote keeps it)
+        if (fresh.some(h => /^<div [^>]*\bid="latest"/.test(h))) document.getElementById('latest')?.removeAttribute('id')
         for (const h of fresh) msgs.insertAdjacentHTML('beforeend', h)
+        firstNew = [...msgs.children].slice(-fresh.length).find(el => el.matches('.msg:not(.me)'))
         addCopy()
       }
       after = Math.max(after, j.after)
@@ -105,7 +137,12 @@
       swap('steps', j.steps, j.v.steps, h => document.getElementById('status')?.insertAdjacentHTML('afterend', h))
       if (modeLabel && modeLabel.textContent !== j.mode) modeLabel.textContent = j.mode
       if (j.state !== state || seen.get('compose-note') !== j.note) setState(j)
-      if (fresh.length || moved) { if (stick) toBottom(true); else if (fresh.length) pill.hidden = false }
+      if (fresh.length || moved) {
+        if (!stick) { if (fresh.length) pill.hidden = false }
+        // a reply taller than the room above the box is read from its top, as #latest opens it; the foot would skip its start
+        else if (firstNew && firstNew.offsetHeight > (form.hidden ? innerHeight : Math.min(innerHeight, form.getBoundingClientRect().top)) - parseFloat(getComputedStyle(firstNew).scrollMarginTop || '0') - parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop || '0')) firstNew.scrollIntoView({ block: 'start', behavior: 'smooth' })
+        else toBottom(true)
+      }
     }
     // one poll at a time: a call made while one is out runs once more after it (two answers with the same `after`
     // would add the same messages twice)
@@ -120,8 +157,8 @@
           const f2 = follow; follow = false
           try {
             const r = await fetch(`${base}/live?after=${after}`, { cache: 'no-store' })
-            if (r.ok) apply(await r.json(), f2)
-          } catch { /* offline for a moment: the next poll tries again */ }
+            if (r.ok) { const j = await r.json(); link(true); apply(j, f2) } else link(false)
+          } catch { link(false) /* offline for a moment: the next poll tries again */ }
         } while (again)
       })()
       await inflight
@@ -212,6 +249,7 @@
           // not form.reset(): it would put the run mode back to what the page was loaded with (review 2026-11-09)
           ta.value = ta.value.startsWith(text) ? ta.value.slice(text.length).replace(/^\s+/, '') : ta.value
           draft.set(ta.value.trim() ? ta.value : '')
+          closeConfirm()
           form.dispatchEvent(new CustomEvent('develop:sent', { detail: nFiles })) // paste.js drops the images that went
           await poll(true)
         } else say(j.why || 'Chưa gửi được, thử lại.')

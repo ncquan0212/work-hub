@@ -1,7 +1,8 @@
 // segsync (D27) publishes Remote Config by itself, so the pure part that decides what to append is pinned here.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { appendIds, MAX_NEW, pickNew, segmentIds } from '../src/modules/segsync.ts'
+import { openDb } from '../src/core/db.ts'
+import { appendIds, MAX_NEW, pickNew, segmentIds, segsync } from '../src/modules/segsync.ts'
 
 const VALUE = JSON.stringify([
   { segment: 'general_user', campaign_id: ['*'], ad_group_id: [], enable: true },
@@ -32,4 +33,13 @@ test('appendIds: appends to the one segment only, keeps every other rule, never 
   assert.throws(() => appendIds(VALUE, 'missing_user', ['1']), /không có segment missing_user/)
   assert.throws(() => segmentIds('{"a":1}', 'google_user'), /không phải mảng/)
   assert.equal(MAX_NEW, 20)
+})
+
+test('panel: "Trước đó" is one span per earlier run, never joined with a middle dot (docs/ui.md)', () => {
+  const db = openDb(':memory:'); segsync.init!(db)
+  const NOW = Date.parse('2026-12-01T03:00:00Z'), ins = db.prepare('insert into segsync_runs (at, status, added, total, seen) values (?, ?, ?, 0, 0)')
+  ins.run(NOW - 50 * 3_600_000, 'published', '[{"id":"1","name":"a","users":2}]'); ins.run(NOW - 26 * 3_600_000, 'none', '[]'); ins.run(NOW - 3_600_000, 'none', '[]')
+  const html = segsync.panel!({ ok: true, at: NOW, dataAt: NOW } as any, { now: NOW, db } as any)
+  assert.match(html, /<span>Trước đó:<\/span><span>[^<]+ không có campaign mới<\/span><span>[^<]+ đã publish \(1\)<\/span><\/p>/)
+  assert.doesNotMatch(html, / · /)
 })

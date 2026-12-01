@@ -88,6 +88,11 @@ const CSS = String.raw`
 .rc-diff .ok-t, .rc-diff .bad-t { font-weight: 600 }
 .rc-same { font-size: var(--text-sm); color: var(--muted) }
 .rc-order { font-size: var(--text-sm); color: var(--warn) }
+/* Hôm nay: one column per app from 48rem (the panel spans the main stack); a phone keeps two and a line for the rest */
+.rc-more { display: none }
+@media (max-width: 47.99rem) { .rc-today .rc-list > li:nth-child(n+3) { display: none } .rc-more { display: block } }
+@media (min-width: 48rem) { .rc-today .rc-list { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-lg) } .rc-today .rc-list > li { border-top: 0; padding: 0 } }
+@media (min-width: 120rem) { .rc-today .rc-list { grid-template-columns: repeat(4, minmax(0, 1fr)) } }
 `
 
 /** One app's last change; the same block on /ops and on Hôm nay. */
@@ -100,7 +105,7 @@ function change(r: RcRow, v: { now: number }, flagRecent: boolean, max = 12) {
 }
 
 export const rc: Module<RcRow[]> = {
-  id: 'rc', title: 'Remote Config', group: 'ops', every: 15 * 60, timeout: 120, css: CSS,
+  id: 'rc', title: 'Remote Config', group: 'ops', zone: 'rail', every: 15 * 60, timeout: 120, css: CSS,
 
   async collect({ signal }) {
     if (!APPS.length) throw new NotConfigured('chưa có app trong data/config.json')
@@ -122,8 +127,10 @@ export const rc: Module<RcRow[]> = {
   today(s, v) {
     const recent = (s?.data ?? []).filter(r => r.at && v.now - r.at < 86_400_000)
     if (!recent.length) return ''
-    return section('Remote Config 24h', `<ul class="list rc-list">${recent.map(r => change(r, v, false, 6)).join('')}</ul>`, '', '',
-      { cls: 'rc-today', act: '<a href="/ops#rc">Xem chi tiết</a>' })
+    // on a phone only the first two (CSS), and a line says there are more: the owner's "Đang chờ bạn" must not sit 600px lower
+    const more = recent.length > 2 ? `<p class="sub muted rc-more">và ${recent.length - 2} app nữa, xem ở Vận hành</p>` : ''
+    return section('Remote Config 24h', `<ul class="list rc-list">${recent.map(r => change(r, v, false, 6)).join('')}</ul>${more}`, '', '',
+      { cls: 'rc-today', span: 'all', act: '<a href="/ops#rc">Xem chi tiết</a>' })
   },
 }
 

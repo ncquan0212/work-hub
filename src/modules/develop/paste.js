@@ -15,7 +15,7 @@
     // only the count line is live, and it is always rendered (an element shown and filled at once is not announced)
     const box = el('div', 'develop-paste'), list = el('div', 'develop-imgs'), line = el('span', 'develop-hint')
     list.hidden = true; line.setAttribute('aria-live', 'polite'); box.append(list, line)
-    if (hintTo instanceof HTMLTextAreaElement) hintTo.placeholder += ', dán hay kéo thả ảnh vào cũng được'
+    if (hintTo instanceof HTMLTextAreaElement) { if (matchMedia('(hover: hover)').matches) hintTo.placeholder += ', dán hay kéo thả ảnh vào cũng được' }
     else label.append(el('span', 'develop-hint', 'Dán ảnh (⌘V, Ctrl+V) hay kéo thả vào trang cũng được.'))
     preview.append(box)
     // the box may sit inside the <label>: a click on it must not open the picker

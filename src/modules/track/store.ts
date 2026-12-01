@@ -391,7 +391,7 @@ export async function daily(db: DatabaseSync, now: number, signal: AbortSignal, 
     saveTFacts(db, res.flatMap((r, i) => toTFacts(dim, qs[i].kind, r.rows, now).filter(f => !(noMode && qs[i].kind === 'd0' && f.app === 'idol'))))
     saveRan(db, dim, coveredDays(res[1].rows, now)) // the retention query decides which days count as pulled
     const bad = res.flatMap(r => r.error ? [r.error] : [])
-    if (bad.length) throw new Error(bad.join(' · ')) // saved what came; the part still shows the failure
+    if (bad.length) throw new Error(bad.join('; ')) // saved what came; the part still shows the failure
   } catch (e) { if (signal.aborted) throw e; const msg = `version: ${(e as Error).message}`; if (!unsetOk(db, e)) errors.push(msg); setState(db, 'd0', now, msg) }
 }
 
@@ -412,7 +412,7 @@ async function crashes(db: DatabaseSync, now: number, signal: AbortSignal, error
       errors.push(`Crashlytics ${a.name}: ${(e as Error).message}`)
     }
   }
-  setState(db, 'crash', now, errors.length > before ? errors.slice(before).join(' · ') : null, Object.keys(crash).length ? { crash } : undefined)
+  setState(db, 'crash', now, errors.length > before ? errors.slice(before).join('; ') : null, Object.keys(crash).length ? { crash } : undefined)
 }
 
 export async function play(db: DatabaseSync, now: number, signal: AbortSignal, read = readPlay) {

@@ -7,7 +7,7 @@ import { chmodSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { ADMOB_NATIVE_REPORT, APPS, DATA, PROFILE_LABELS } from '../config.ts'
-import { ago, cut, empty, esc, pill, section, stale } from '../core/html.ts'
+import { ago, cut, empty, esc, pill, section, stale, usd } from '../core/html.ts'
 import { NotConfigured, type Alert, type Module } from '../core/types.ts'
 import { bridgePage, initBridge, lastSeen, loggedOut, type PageResult } from '../lib/bridge.ts'
 
@@ -246,11 +246,23 @@ function rate(name: string, v: number | null, bad: number) {
   const t = tone(v, bad)
   return `<span class="big${t === 'bad' ? ' bad-t' : ''}">${v == null ? '<span class="muted">—</span>' : `${esc(fmt(v))}%`}</span>${meter(v, bad, `${name} ${v == null ? 'chưa có số' : `${fmt(v)}%`}, ngưỡng ${fmt(bad)}%`)}${t === 'bad' ? '<div class="sub bad-t">vượt ngưỡng</div>' : t === 'warn' ? '<div class="sub warn-t">gần ngưỡng</div>' : ''}`
 }
-/** The run's error says "Play: … · AdMob: …" when both sides failed: one line per source. */
+/** The run's error says "Play: …; AdMob: …" when both sides failed: one line per source. A run saved before 01/12 joined
+ *  them with a middle dot, which stays readable until the next daily run replaces it. */
 function errorLines(err: string | undefined) {
-  const m = /^Play: ([\s\S]*) · AdMob: ([\s\S]*)$/.exec(err ?? '')
+  const m = /^Play: ([\s\S]*)(?: · |; )AdMob: ([\s\S]*)$/.exec(err ?? '')
   const xs: [string, string][] = m ? [['Play Console', m[1]], ['AdMob', m[2]]] : [['Lỗi', err ?? '']]
   return `<ul class="alerts">${xs.map(([src, e]) => `<li>${pill('warn', 'lỗi')}<span><span class="src">${esc(src)}</span> ${esc(cut(e, 200))}</span></li>`).join('')}</ul>`
+}
+
+/** "ANR 0,47% chạm ngưỡng 0,47%; crash 0,06% (ngưỡng 1,09%)": the metric at its threshold first, so a "Gấp" line says
+ *  which of the two it is. Exported for tests. */
+export function vitalsText(x: Pick<Vital, 'crash' | 'anr'>) {
+  const part = (name: string, v: number | null, bad: number): [number, string] =>
+    v == null ? [2, `${name} chưa có số`]
+      : v >= bad ? [0, `${name} ${fmt(v)}% chạm ngưỡng ${fmt(bad)}%`]
+      : v >= bad * 0.8 ? [1, `${name} ${fmt(v)}% gần ngưỡng ${fmt(bad)}%`]
+      : [2, `${name} ${fmt(v)}% (ngưỡng ${fmt(bad)}%)`]
+  return [part('crash', x.crash, BAD.crash), part('ANR', x.anr, BAD.anr)].sort((a, b) => a[0] - b[0]).map(p => p[1]).join('; ')
 }
 
 export const consoles: Module<ConsolesData> = {
@@ -269,7 +281,7 @@ export const consoles: Module<ConsolesData> = {
     ])
     // fails only when every half this copy reads failed
     if ((!PLAY_ON || vitals.every(x => x.error)) && (!earn || earn.error))
-      throw new Error([PLAY_ON && `Play: ${vitals[0]?.error}`, earn && `AdMob: ${earn.error}`].filter(Boolean).join(' · '))
+      throw new Error([PLAY_ON && `Play: ${vitals[0]?.error}`, earn && `AdMob: ${earn.error}`].filter(Boolean).join('; '))
     return { vitals, admob: earn, native }
   },
 
@@ -331,7 +343,7 @@ export const consoles: Module<ConsolesData> = {
       ${x.error ? `<tr><td colspan="3" class="consoles-note warn-t">${esc(TITLE[x.key] ?? x.key)}: ${esc(x.error)}</td></tr>` : ''}`).join('')
     const samples = [...vitals.map(x => x.sample), a.sample].filter(Boolean) as string[]
     const earn = ([['Hôm nay', a.today], ['Hôm qua', a.yesterday], ['Tháng này', a.month], ['Tháng trước', a.lastMonth]] as const)
-      .map(([k, x]) => `<div><dt>${k}</dt><dd class="big">${x == null ? '<span class="muted">—</span>' : `$${esc(fmt(x, x >= 1000 ? 0 : 2))}`}</dd></div>`).join('')
+      .map(([k, x]) => `<div><dt>${k}</dt><dd class="big">${x == null ? '<span class="muted">—</span>' : esc(usd(x, x >= 1000 ? 0 : 2))}</dd></div>`).join('')
     return section(this.title, `${state}<div class="consoles-body">
       ${PLAY_ON ? `<div class="consoles-part"><header><h3>Play vitals</h3><p>tỷ lệ user gặp crash và ANR; vạch là ngưỡng xấu của Play (crash ${esc(fmt(BAD.crash))}%, ANR ${esc(fmt(BAD.anr))}%)</p></header>
         ${playError && d ? `<p class="warn-t">${esc(cut(playError, 200))}</p>` : ''}<table class="consoles-vitals"><thead><tr><th>App</th><th>Crash</th><th>ANR</th></tr></thead><tbody>${rows}</tbody></table></div>` : ''}
@@ -345,10 +357,10 @@ export const consoles: Module<ConsolesData> = {
     const vitals = s?.data?.vitals ?? []
     return [
       ...vitals.filter(x => (x.crash ?? 0) >= BAD.crash * 0.8 || (x.anr ?? 0) >= BAD.anr * 0.8)
-        .map(x => ({ tone: (x.crash ?? 0) >= BAD.crash || (x.anr ?? 0) >= BAD.anr ? 'bad' : 'warn', text: `Play vitals ${TITLE[x.key] ?? x.key}: crash ${x.crash ?? '—'}%, ANR ${x.anr ?? '—'}% (ngưỡng ${BAD.crash}% và ${BAD.anr}%)`, href: '/ops' }) as Alert),
+        .map(x => ({ tone: (x.crash ?? 0) >= BAD.crash || (x.anr ?? 0) >= BAD.anr ? 'bad' : 'warn', text: `Play vitals ${TITLE[x.key] ?? x.key}: ${vitalsText(x)}`, href: '/ops#consoles' }) as Alert),
       // Play's own flags for what the rates above do not cover (memory, start-up …); crash and ANR are the line above
       ...vitals.flatMap(x => (x.bad ?? []).filter(b => !/^tỷ lệ (sự cố|lỗi ANR|ANR)/i.test(b))
-        .map(b => ({ tone: 'warn' as const, text: `Play vitals ${TITLE[x.key] ?? x.key}: Play báo hành vi xấu, ${b}`, href: '/ops' }))),
+        .map(b => ({ tone: 'warn' as const, text: `Play vitals ${TITLE[x.key] ?? x.key}: Play báo hành vi xấu, ${b}`, href: '/ops#consoles' }))),
     ]
   },
 }

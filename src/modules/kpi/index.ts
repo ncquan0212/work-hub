@@ -5,7 +5,7 @@
 // it, and R4).
 import type { DatabaseSync } from 'node:sqlite'
 import { ADMOB_NATIVE_REPORT, APPS, type App } from '../../config.ts'
-import { ago, board, boardHead, brief, cut, empty, esc, num, pill, section, stale } from '../../core/html.ts'
+import { ago, board, boardHead, brief, cut, empty, esc, num, pill, section, stale, usd } from '../../core/html.ts'
 import { NotConfigured, type Module, type View } from '../../core/types.ts'
 import { runEql } from '../../lib/databuckets.ts'
 import type { ConsolesData } from '../consoles.ts'
@@ -92,28 +92,31 @@ const STATS = [['ok', 'Đạt chuẩn', 'Từ 100 điểm ở thang chính'], ['
 
 function panel(s: { ok: boolean; data?: KpiData; dataAt?: number; error?: string; unset?: string } | undefined, v: View) {
   const apps = scored()
-  const o = { span: 2 as const, cls: 'kpi-panel' }
+  const o = { span: 'all' as const, cls: 'kpi-panel' } // the 7-column table uses the whole row (a span 2 left a third to a half of it empty, audit DASH-14)
   if (!s?.data) return section('Điểm KPI', `${stale(s, v.now)}${s?.unset ? '' : empty('Chưa có số. Lấy mỗi ngày lúc 07:10.')}`, '', 'kpi', o)
   const errs = s.data.errors ?? [], days = new Set<string>()
   const tally = { ok: 0, warn: 0, bad: 0, miss: 0 }
   const rows = apps.map(a => {
     const d = s.data!.apps.find(x => x.key === a.key), sc = scoreApp(v, a, d, errs)
     for (const d of Object.values(sc?.old ?? {})) days.add(ddmm(d!))
-    const name = `<th scope="row"><a href="/report/kpi/${esc(a.key)}">${esc(a.name)}</a></th>`
-    if (!sc) return `<tr>${name}<td class="muted" colspan="7">Chưa có số, chờ lần lấy kế tiếp.</td></tr>`
+    // the main scale's chip sits with the name; the score is the second cell, so a phone (table.restack) shows it on the name's row
+    // and the rest as labelled pairs below (the 8-column table cut the score at the screen edge with no sign to scroll, audit DASH-05)
+    const name = (t = '') => `<th scope="row"><a href="/report/kpi/${esc(a.key)}">${esc(a.name)}</a>${t}</th>`
+    if (!sc) return `<tr>${name()}<td class="muted wrap" colspan="6">Chưa có số, chờ lần lấy kế tiếp.</td></tr>`
     const main = sc.t[a.kpiType!], tone = toneTotal(main.total), nu = d?.raw.activity?.new_users
     tally[tone]++
     if (main.missing.length) tally.miss++
-    return `<tr>${name}<td>${pill('info', a.kpiType!)}</td><td class="num">${nu == null ? '—' : num(nu)}</td>
+    return `<tr>${name(` ${pill('info', a.kpiType!)}`)}
       <td class="num"><span class="kpi-score"><span class="kpi-fig ${tone}-t">${num(main.total, 1)}</span>${bar(main.total, `${a.kpiType} ${num(main.total, 1)} trên 100`)}</span><span class="sub ${tone}-t">${TONE_WORD[tone]}</span></td>
-      ${TYPES.map(tpl => `<td class="num${tpl === a.kpiType ? '' : ' muted'}">${num(sc.t[tpl].total, 1)}</td>`).join('')}
-      <td class="num">${main.missing.length ? `<span class="warn-t" title="${esc(main.missing.map(metricName).join(', '))}">${main.missing.length}</span>` : '<span class="ok-t">Đủ</span>'}</td></tr>`
+      <td class="num" data-label="User mới">${nu == null ? '—' : num(nu)}</td>
+      ${TYPES.map(tpl => `<td class="num${tpl === a.kpiType ? '' : ' muted'}" data-label="${tpl}">${num(sc.t[tpl].total, 1)}</td>`).join('')}
+      <td class="num" data-label="Thiếu số">${main.missing.length ? `<span class="warn-t" title="${esc(main.missing.map(metricName).join(', '))}">${main.missing.length}</span>` : '<span class="ok-t">Đủ</span>'}</td></tr>`
   }).join('')
   // the company page's four counts over the table (owner 25/11: "trực quan như artifact")
   const stats = `<div class="kpi-stats">${STATS.map(([k, label, hint]) => `<div class="kpi-stat kpi-${k}"><span class="kpi-stat-top"><span class="kpi-dot" aria-hidden="true"></span>${label}</span><span class="big${k === 'miss' ? '' : ` ${k}-t`}">${tally[k]}</span><span class="sub muted">${hint}</span></div>`).join('')}</div>`
   const w = s.data.windows
   const dbNote = errs.length ? `<p class="sub warn-t">Databuckets: ${esc(errs.map(e => PART_LABEL[e.part]).join(', '))} không lấy được lần này, ${days.size ? `dùng số lấy ngày ${esc([...days].join(', '))}` : 'các chỉ số đó 0 điểm'}: ${esc(cut(brief(errs[0].error), 140))}</p>` : ''
-  return section('Điểm KPI', `${stale(s, v.now)}${dbNote}${stats}<div class="scroll"><table class="kpi-sum"><thead><tr><th scope="col">App</th><th scope="col">Thang chính</th><th scope="col" class="num">User mới</th><th scope="col" class="num">Điểm</th>${TYPES.map(t => `<th scope="col" class="num">${t}</th>`).join('')}<th scope="col" class="num">Thiếu số</th></tr></thead><tbody>${rows}</tbody></table></div>
+  return section('Điểm KPI', `${stale(s, v.now)}${dbNote}${stats}<div class="scroll"><table class="kpi-sum restack"><thead><tr><th scope="col">App, thang chính</th><th scope="col" class="num">Điểm</th><th scope="col" class="num">User mới</th>${TYPES.map(t => `<th scope="col" class="num">${t}</th>`).join('')}<th scope="col" class="num">Thiếu số</th></tr></thead><tbody>${rows}</tbody></table></div>
     <p class="sub muted">Theo bộ chỉ số công ty, 100 là vừa đạt mọi chuẩn. Thang phụ in nhạt, chỉ để tham khảo. Số 7 ngày ${esc(span(w.activity))}, lấy ${esc(ago(s.dataAt, v.now))}.</p>`,
   'Ngày UTC', 'kpi', o)
 }
@@ -207,9 +210,9 @@ function detailPage(v: View, a: App) {
     ['activity', 'User mới thấy paywall', 'paywall_new_users'], ['activity', 'User thấy paywall (cả user cũ)', 'paywall_users'], ['activity', 'User thấy paywall rồi mua', 'paywall_buyers'],
     ['retention', 'Cohort Retention D1', 'cohort_users'], ['retention', 'Quay lại ngày hôm sau', 'd1_users'],
     ['paid', 'Cohort Paid User D7', 'cohort_users'], ['paid', 'Mua trong 7 ngày đầu', 'paid_users'],
-    ['revenue', 'Doanh thu ads (USD)', 'ad_revenue_usd'], ['revenue', 'Doanh thu IAP gộp (USD)', 'iap_gross_usd'], ['revenue', 'Hoàn tiền IAP (USD)', 'iap_refund_usd'],
+    ['revenue', 'Doanh thu ads', 'ad_revenue_usd'], ['revenue', 'Doanh thu IAP gộp', 'iap_gross_usd'], ['revenue', 'Hoàn tiền IAP', 'iap_refund_usd'],
     ['revenue', 'Gói đăng ký mới', 'sub_new_count'], ['revenue', 'Mua đứt mới', 'product_new_count']] as const)
-    .map(([p, label, f]) => `<tr><th scope="row">${esc(label)}</th><td class="num">${d.raw[p] ? num(d.raw[p]![f] ?? 0, f.endsWith('_usd') ? 2 : 0) : '—'}</td></tr>`).join('')
+    .map(([p, label, f]) => `<tr><th scope="row">${esc(label)}</th><td class="num">${d.raw[p] ? (f.endsWith('_usd') ? usd(d.raw[p]![f] ?? 0, 2) : num(d.raw[p]![f] ?? 0)) : '—'}</td></tr>`).join('')
     + (a.kpiFeatureEvent && a.kpiHomeEvent ? `<tr><th scope="row">User mới vào Home (${esc(a.kpiHomeEvent)})</th><td class="num">${num(d.raw.home)}</td></tr>` : '')
     + (a.kpiFeatureEvent ? `<tr><th scope="row">${a.kpiHomeEvent ? 'Trong đó' : 'User mới'} có ${esc([a.kpiFeatureEvent].flat().join(', '))}</th><td class="num">${num(d.raw.feature)}</td></tr>` : '')
     + `<tr><th scope="row">Rating mặc định trên Play Console</th><td class="num">${rating == null ? '—' : num(rating, 2)}</td></tr>`
@@ -281,8 +284,8 @@ export const kpi: Module<KpiData> = {
     method: 'GET', path: '/report/kpi/:key',
     handle: (req, v) => {
       const a = scored().find(x => x.key === req.params.key)
-      return a ? { title: `Điểm KPI · ${a.name}`, body: detailPage(v, a) }
-        : { title: 'Không có app này', body: board(section('Điểm KPI', empty('Không có app này, hoặc app chưa có kpiType trong data/config.json.'), '', '', { span: 'all' })), status: 404 }
+      return a ? { title: `Điểm KPI: ${a.name}`, body: detailPage(v, a), noRefresh: true } // read-only, once a day: a reload only shuts the open "Cách tính điểm" (audit DASH-06)
+        : { title: 'Không có app này', body: board(section('Điểm KPI', empty('Không có app này, hoặc app chưa có kpiType trong data/config.json.'), '', '', { span: 'all' })), status: 404, noRefresh: true }
     },
   }, { method: 'GET', path: '/report/kpi.json', handle: (_req, v) => ({ json: kpiJson(v) }) }],
 
@@ -297,9 +300,15 @@ export const kpi: Module<KpiData> = {
 .kpi-bar.kpi-ok::-moz-progress-bar { background: var(--good) } .kpi-bar.kpi-warn::-moz-progress-bar { background: var(--warn) } .kpi-bar.kpi-bad::-moz-progress-bar { background: var(--bad) }
 .kpi-page { display: grid; gap: var(--space-md); min-width: 0 }
 .kpi-page > .board { grid-auto-flow: row; align-items: stretch }
-.kpi-apps { display: flex; flex-wrap: wrap; gap: var(--space-xs) }
-.kpi-apps a { padding: var(--space-2xs) var(--space-sm); border-radius: var(--radius-pill); text-decoration: none; color: var(--ink-2) }
-.kpi-apps a[aria-current="page"] { background: var(--accent); color: var(--paper) }
+/* the app tabs look like the Report's (.report-apps, report/index.ts): a segmented control, not a second kind of tab. Copied, not shared:
+   the two modules can be installed apart */
+.kpi-apps { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: var(--space-3xs); padding: var(--space-3xs); background: var(--paper-2); border-radius: var(--radius-pill) }
+.kpi-apps a { display: flex; align-items: center; justify-content: center; min-height: 40px; padding: 0 var(--space-xs); border-radius: var(--radius-pill); color: var(--muted);
+  font-size: var(--text-sm); font-weight: 500; text-decoration: none; white-space: nowrap; transition: background-color var(--dur-micro) var(--ease-out), color var(--dur-micro) var(--ease-out) }
+.kpi-apps a[aria-current="page"] { background: var(--accent-soft); color: var(--ink); font-weight: 600 }
+@media (hover: hover) { .kpi-apps a:not([aria-current]):hover { background: var(--paper-3); color: var(--ink) } }
+@media (min-width: 40rem) { .kpi-apps { justify-self: start; grid-auto-columns: auto } .kpi-apps a { padding: 0 var(--space-lg) } }
+@media (pointer: coarse) { .kpi-apps a { min-height: 44px } .kpi-sum tbody th a { display: inline-flex; align-items: center; min-height: 44px } }
 .kpi-lede { font-size: var(--text-sm); color: var(--muted); max-width: 90ch }
 .kpi-tiles { grid-column: 1 / -1 }
 @media (min-width: 48rem) { .kpi-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)) } }

@@ -90,3 +90,15 @@ export function md(src: string): string {
   flush(); closeLists()
   return `<div class="md">${out.join('')}</div>`
 }
+
+/** Markdown a reply carries, as plain words, for a one-line place (a card, a notification, a lock screen). A producer cuts a reply
+ *  to one line before the table's rows are told apart ("| 1.0.17 | 2.0.0 | |---|---|---|| Người có quét | 10.808 |"), and rows
+ *  stored earlier still hold it, so this works on the flattened text: delimiter rows go, cells become a comma list, marks drop. */
+export const plain = (s: string) => s
+  .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+  .replace(/\*\*|__|`/g, '')
+  .replace(/(^|\s)#{1,6}\s+/g, '$1')
+  .replace(/\|\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?/g, ' | ') // the |---|:--:| row, kept as a cell break
+  .replace(/\s*\|[\s|]*/g, ', ')
+  .replace(/,\s*…$/, '…')
+  .replace(/^[\s,]+|[\s,]+$/g, '')
