@@ -208,7 +208,7 @@ export async function runEql(queries: Query[], signal: AbortSignal, timeoutMs = 
     if (missing.length) throw new Error(`Databuckets: thiếu cột ${missing.join(', ')} (truy vấn ${i + 1})`)
     return { rows: toRows(r.data), eql: r.eql ?? q.eql, ms: Math.round((r.duration ?? 0) * 1000), error: undefined as string | undefined }
   }
-  // `each`: a query the agent changed (or cut, or left out) gives its own `error` instead of failing the others (kpi, D31)
+  // `each`: a query the agent changed (or cut, or left out) gives its own `error` instead of failing the others (Theo dõi; first used by the retired kpi module, D31)
   return queries.map((q, i) => {
     try { return check(q, i) } catch (e) { if (!each) throw e; return { rows: [] as Row[], eql: '', ms: 0, error: (e as Error).message } }
   })

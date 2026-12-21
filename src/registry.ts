@@ -11,7 +11,6 @@ import { crash } from './modules/crash.ts'
 import { develop } from './modules/develop/index.ts'
 import { gmail } from './modules/gmail.ts'
 import { jira } from './modules/jira.ts'
-import { kpi } from './modules/kpi/index.ts'
 import { listing } from './modules/listing.ts'
 import { market } from './modules/market.ts'
 import { notifyModule } from './modules/notify/index.ts'
@@ -29,7 +28,6 @@ export const MODULES: Module[] = [
   jira,
   // Report
   report,
-  kpi,
   // Theo dõi
   track,
   // Vận hành

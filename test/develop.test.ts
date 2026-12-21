@@ -42,6 +42,8 @@ test('claude: stream-json lines as neutral events', () => {
   assert.deepEqual(p({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Read', input: { file_path: 'a.txt' } }] } }), [{ kind: 'tool', name: 'Read', input: { file_path: 'a.txt' } }], 'a read is not an edit')
   assert.deepEqual(p({ type: 'assistant', message: { content: [{ type: 'thinking', thinking: '…' }] } }), [{ kind: 'text', text: '' }], 'thinking still counts as speaking')
   assert.deepEqual(p({ type: 'system', subtype: 'background_tasks_changed', tasks: [{}, {}] }), [{ kind: 'jobs', pending: 2 }])
+  // an Artifact watch is ambient: it never ends, a turn must not wait on it
+  assert.deepEqual(p({ type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 'm1', task_type: 'monitor_ws', ambient: true }] }), [{ kind: 'jobs', pending: 0 }])
   assert.deepEqual(p({ type: 'result', subtype: 'success', is_error: false, total_cost_usd: 0.4, result: 'xong' }), [{ kind: 'end', ok: true, cost: 0.4, subtype: 'success', text: 'xong' }])
   assert.deepEqual(p({ type: 'result', subtype: 'error_during_execution', is_error: true }), [{ kind: 'end', ok: false, cost: null, subtype: 'error_during_execution', text: undefined }])
   assert.deepEqual([parse('not json'), parse('null'), parse('5')], [[], [], []])
@@ -215,7 +217,8 @@ test('develop: a task that waits on the owner after a failed turn says so, on th
   assert.doesNotMatch(board(db), /Lượt lỗi/, 'a turn that ended well: just "Chờ bạn"')
   turn(db, t, 'failed', "You've hit your session limit · resets 3pm", 3000)
   const b = board(db), page = taskBody(db, t)
-  assert.match(b, /Chờ bạn<\/span>[^]*Lượt lỗi/, 'the card keeps its column and gets the red chip'); assert.match(b, /session limit/, 'and the reason, cut to a line')
+  // Console redesign: a chip that only repeats its lane's title is dropped (the lane says "Chờ bạn"), so the card in that lane carries just the red chip
+  assert.match(b, /Lượt lỗi/, 'the card keeps its column and gets the red chip'); assert.doesNotMatch(b, /<span class="pill warn">Chờ bạn<\/span>/, 'without a second "Chờ bạn" under the lane head'); assert.match(b, /session limit/, 'and the reason, cut to a line')
   assert.match(page, /Lượt lỗi/); assert.match(page, /Lượt gần nhất lỗi: You(?:'|&#39;)ve hit your session limit/)
   // not a failure the owner has to act on: the owner has written since, the hub's own idle compact failed, or the owner stopped it
   addMessage(db, t, 'owner', 'thử lại', 4000); assert.doesNotMatch(board(db), /Lượt lỗi/)
@@ -262,7 +265,8 @@ test('develop board: finished tasks are one-line rows, the first 8, then a way t
   const b = board(db)
   assert.equal(b.match(/class="develop-row"/g)?.length, 8, 'eight rows, not twelve cards'); assert.doesNotMatch(b, /develop-card-title">Xong số/)
   assert.match(b, /Xong gần đây<\/h3><span class="develop-n">12<\/span>/, 'the lane still counts all twelve')
-  assert.match(b, /<a href="\/develop\/all">Xem tất cả 12 task<\/a>/); assert.match(b, /Đã huỷ, /, 'a cancelled one says so')
+  assert.match(b, /<a href="\/develop\/all">Xem tất cả 12 task<\/a>/); // presentation: the row's words are cells now (state, repo, age, cost), no longer one comma-joined line
+  assert.match(b, /develop-row-st">Đã huỷ<\/span>/, 'a cancelled one says so')
   assert.doesNotMatch(board(fresh()), /Xem tất cả/, 'no tasks: no link to them')
 })
 

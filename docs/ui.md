@@ -2,9 +2,11 @@
 
 Hướng dẫn cho agent (hoặc owner) viết hay sửa phần hiển thị của một module. Hệ màu, chữ và bố cục nằm ở
 `src/core/style.ts`; khung trang ở `src/core/layout.ts`; các hàm dựng HTML dùng chung ở `src/core/html.ts`.
-Thiết kế theo skill [hallmark](https://github.com/nutlope/hallmark), theme Ultraviolet, kiểu "app screen"
-(09/11/2026). [Astryx](https://github.com/meta/astryx) chỉ để tham chiếu mẫu bố cục (decisions.md D34): không dùng component,
-font hay CSS của nó. Bảng ánh xạ token ở cuối file.
+Thiết kế theo skill [hallmark](https://github.com/nutlope/hallmark), kiểu "app screen". Từ 01/12/2026 hệ là theme **Console** (làm lại
+toàn bộ, decisions.md D35): xám than ba bậc ở chế độ tối, giấy ở chế độ sáng, hổ phách cho người, xanh lạnh cho số đo. Hệ được khoá ở
+[`design.md`](../design.md) ở gốc repo (mọi trang đọc nó trước); file này là cách dùng nó trong code. Trước đó là Ultraviolet (09/11) và đợt
+làm lại bố cục 01/12 ([Astryx](https://github.com/meta/astryx) chỉ để tham chiếu mẫu bố cục, D34: không dùng component, font hay CSS của nó).
+Bảng token ở cuối file.
 
 ## Nguyên tắc
 
@@ -23,9 +25,17 @@ font hay CSS của nó. Bảng ánh xạ token ở cuối file.
   `--accent-fill` / `--bad-fill` (không phải `--accent` / `--bad`, vốn là màu chữ: ở chế độ tối chúng sáng hơn và chữ trắng trên đó
   chỉ ~3:1); viền ô nhập và nút viền dùng `--control` (≥3:1 với nền). `test/ui.test.ts` tính tương phản các cặp này ở cả hai
   chế độ và đỏ khi một cặp tụt dưới 4,5:1 (chữ) hay 3:1 (viền).
-- **Hai chế độ màu** theo cài đặt máy: sáng (lavender) và tối (night). Token tự đổi, module không cần làm gì.
-- **Một màu nhấn tím** cho thứ đang chọn, nút chính, focus, đường MA7. Xanh, vàng, đỏ chỉ để báo trạng thái
-  (tốt, cần xem, xấu), luôn đi kèm chữ hoặc ký hiệu (▲▼, "Gấp", "lỗi"), không bao giờ chỉ có màu.
+- **Hai chế độ màu** theo cài đặt máy: sáng (giấy, colourway `paper` của Console) và tối (xám than, `graphite`). Token tự đổi, module không cần làm gì.
+- **Hai màu có nghĩa, không phải trang trí.** **Hổ phách (`--accent`) là người**: việc đang chờ owner, nút chính duy nhất của một màn, chỗ đang
+  đứng (tab hiện hành), tin của owner trong hội thoại, số đếm trên tab. **Xanh lạnh (`--cool`) là số đo**: một chỉ số, một đường biểu đồ, một
+  phiên bản; không bao giờ là nút. Xanh lá và đỏ (`--good`, `--bad`) chỉ để báo trạng thái và chênh lệch, luôn đi kèm chữ hoặc ký hiệu (▲▼, "Gấp", "lỗi"),
+  không bao giờ chỉ có màu. Một độ lệch chưa phải lỗi là hổ phách (`--warn` trỏ cùng màu). Ba mặt nền: `--paper` (trang), `--paper-2` (panel),
+  `--paper-3` (sâu nhất: ô nhập, code, log, dòng đổi). Không bóng, không gradient, không làm mờ kính.
+- **Hai phông, tự lưu trong repo** (`src/core/fonts`, giấy phép OFL ngay bên cạnh; server phục vụ ở `/fonts/…`, CSP có `font-src 'self'` và không nguồn nào khác):
+  **Hanken Grotesk** cho mọi thứ đọc (tiêu đề 500, chữ 400, nhãn và nút 500, `strong` 600 là tối đa), **Reddit Mono** chỉ cho thứ máy ghi ra: id (`#43`, `FAP-148`),
+  phiên bản, giờ, đường dẫn, code (`.measured`, `.tag`, `code`, `pre`). Chữ số của Hanken rộng đều nhau nên số thẳng cột không cần phông đơn cách, và dấu phẩy thập
+  phân kiểu Việt ("99,76%") không bị hở như trong phông đơn cách. Cả hai có subset `vietnamese` (đã đo: Host Grotesk và Atkinson Hyperlegible Mono của theme gốc thiếu
+  ạ, ế, ộ, ớ, ử… nên không dùng). Muốn đổi phông: kiểm đủ chữ Việt trước (`U+1EA0-1EF9`), tải đủ ba subset, và test `Console: …` đỏ nếu thiếu file.
 - **Escape mọi thứ lấy từ nguồn** bằng `esc()`.
 - **Tràn hết màn hình,** dừng ở 2560px. Bảng panel tự chia 1, 2, 3 hay 4 cột theo chiều rộng.
 
@@ -80,8 +90,8 @@ headless (`--screenshot --window-size=180,180` một trang chỉ có ảnh svg, 
 - `cls`: class riêng của module, đặt tên bắt đầu bằng id module (`report-…`) để CSS của module không đụng ai.
 - `zone: 'rail'`: panel nằm ở vùng phụ (xem "Vùng chính và vùng phụ").
 
-Panel là một mặt `--paper-2` bo 12px (`--radius-card`), viền 1px `--rule` và bóng nhẹ (`--shadow-card`). Không đặt panel hay
-thẻ có nền trong panel. Bên trong chia bằng đường kẻ mảnh (`--rule`), tiêu đề `h3`, hoặc `.kv`.
+Panel là một mặt `--paper-2` bo 10px (`--radius-card`), viền 1px `--rule`, không bóng. Không đặt panel hay
+thẻ có nền trong panel (thẻ trong thẻ): bên trong chia bằng đường kẻ mảnh (`--rule`), tiêu đề `h3`, hoặc `.kv`; một nhóm ô thuộc cùng một thứ là một `.seam`.
 
 **Hàng tiêu đề giữa các nhóm panel:** `boardHead(title, note?)`, chiếm cả hàng.
 
@@ -93,7 +103,7 @@ cột). Bên trong:
 - `<dl class="kv">` là các cặp nhãn và giá trị.
 
 **Số và thay đổi:**
-- `.fig` là số lớn (`--text-fig`, 32px, weight 500), `.big` là số vừa (`--text-xl`, 22px, 600).
+- `.fig` là số lớn (`--text-fig`, 36px, weight 500, chữ số của Hanken rộng đều nên thẳng cột), `.big` là số vừa (`--text-xl`, 22px, weight 500).
 - Tiền USD luôn qua `usd(x, digits?)` trong `html.ts`: "2.190 US$", "0,0522 US$" (đơn vị đứng sau, cùng dấu phân cách với mọi số khác
   của hub; "$2.190" bị đọc thành hai đô). Ngày luôn `ddmm()` ("30/11") và giờ "HH:MM", không bao giờ dạng ISO hay "07:16 01-12".
 - `delta(x, upIsGood?, label?)` trong `html.ts` tô màu theo tốt hay xấu và có sẵn ▲▼. Report có hàm `delta`
@@ -117,7 +127,8 @@ không script; từ 48rem hiện hết, từ 120rem chia hai cột. Lỗi hệ t
 bảng Nguồn dữ liệu ở Vận hành giữ nguyên chữ gốc.
 
 **Chip và thẻ:**
-- `pill(tone, text)`, với tone là `ok | warn | bad | info | mute`, là chip trạng thái có nền nhạt.
+- `pill(tone, text)`, với tone là `ok | warn | bad | info | mute`, là chip **trạng thái** (viền 1px, bo 4px, nền nhạt theo nghĩa: `warn` hổ phách, `info` xanh lạnh). Không bao giờ là nhãn phân loại
+  hay số đếm; nhãn loại viết chữ thường.
 - `.tag` là mã, version hay tên tham số, chữ đơn cách, viền mảnh.
 
 **Lưới chỉ số nhỏ:**
@@ -125,9 +136,9 @@ bảng Nguồn dữ liệu ở Vận hành giữ nguyên chữ gốc.
 - Bên trong, mỗi mục là `<div><span class="label">nhãn</span>giá trị</div>`.
 
 **Form:**
-- Ô nhập và nút cạnh nhau cao bằng nhau (`--control-h`, 40px; 44px khi chạm), bo 8px (`--radius-inner`); `textarea` cũng 8px.
-  Viền ô nhập và nút viền dùng `--control`, không phải `--rule-2`.
-- Nút: `button` là nút chính tím đặc (mỗi trang chỉ một), `.ghost` là nút viền, `.danger` là nút viền đỏ. Một nút làm đổi file
+- Ô nhập và nút cạnh nhau cao bằng nhau (`--control-h`, 40px; 44px khi chạm), bo 6px (`--radius-inner`); `textarea` cũng 6px, nền `--paper-3`.
+  Viền ô nhập dùng `--control`; viền focus là `outline` hiện ngay.
+- Nút: `button` là nút chính hổ phách đặc (mỗi màn một), `.ghost` là nút viền, `.danger` là nút viền đỏ. Một nút làm đổi file
   hay xoá thì không đứng cạnh nút gửi cùng cỡ: bọc trong `<details>` mở ra một dòng nói điều sắp xảy ra cùng nút thật
   ("Duyệt và làm" ở trang task), và nút huỷ là `.danger`. Một link trông như nút là `<a class="btn ghost">`, không viết lớp riêng.
 - Nhóm nút đặt trong `.inline`.
@@ -146,10 +157,11 @@ nối, đang thử lại"; task chờ bạn mà lượt vừa rồi lỗi có ch
 Build không tự tải lại khi đã liệt kê máy (ô cổng không bị xoá). Trang tự cập nhật bằng script trả `live: true`: đồng hồ ghi
 "Cập nhật trực tiếp" thay vì "Không tự làm mới".
 
-**Bảng task Develop** (owner 01/12): đầu trang không có tiêu đề, chỉ một dòng "Claude đang rảnh / đang làm N task" và hai nút. Cột
-"Claude đang làm" chỉ có khi có việc (hai cột Chờ bạn 3fr, Xong 2fr, hay ba cột bằng nhau); thẻ Chờ bạn có hai dòng trích tin Claude
-vừa viết, thanh bước chỉ khi đã có bước xong, tuổi chuyển cam khi chờ quá 24 giờ; Xong gần đây là các hàng một dòng, hiện 8 rồi link
-"Xem tất cả" tới `/develop/all` (mọi task, ô tìm theo số hay chữ không dấu, không script). Jira nằm ở rail.
+**Bảng task Develop** (owner 01/12, dựng lại theo Console cùng ngày): đầu trang không có tiêu đề, chỉ một dòng "Claude đang rảnh / đang làm N task" và hai nút. Ba làn
+(Chờ bạn, Claude đang làm, Xong gần đây) là các ô của **một `.seam`**, mỗi task là một hàng ngăn bằng đường 1px (không còn thẻ viền trong làn): số, tên, và hai dòng
+trích tin Claude vừa viết ở bên trái; chip trạng thái, tuổi (cam khi chờ quá 24 giờ) và chi phí ở bên phải. **Làn đang chờ bạn có vạch hổ phách bên trái** (rỗng thì không có);
+Claude đang làm là chữ thường, kèm dòng việc đang làm (file đang đọc) màu xanh lạnh đơn cách; Xong là cột mờ (trạng thái, repo, tuổi, tiền), hiện 8 rồi link
+"Xem tất cả" tới `/develop/all` (cùng kiểu hàng, thêm cột trạng thái; ô tìm theo số hay chữ không dấu, không script). Từ 64rem làn của bạn nằm bên trái, Claude đang làm trên Xong ở bên phải. Jira nằm ở rail.
 
 **Gập trên điện thoại** (`fold()` trong `develop/index.ts`, dùng cho Trạng thái và Các bước của trang task): `<section class="panel
 develop-foldable"><details class="develop-fold" data-fold="…"><summary class="panel-head">`. Dưới 60rem nó là một dòng bấm mở (dòng gập của
@@ -179,16 +191,18 @@ chọn". Cmd/Ctrl+Enter vẫn gửi, kể cả khi danh sách đang mở.
 có lượt đang chạy). Vừa compact thì ghi "Vừa compact, trước đó X", không có thanh. Thẻ task ở bảng có nhãn cảnh báo
 "Context N%" cạnh nhãn trạng thái khi từ 75% trở lên.
 
-**Hội thoại:** `.msg` cho tin của Claude, `.msg.me` cho tin của bạn (căn phải, nền tím nhạt), `.who` là dòng
-người gửi.
+**Hội thoại:** là một bản ghi, không phải bong bóng: mỗi tin cách nhau bằng đường 1px, người gửi và giờ ở một cột 9rem từ 48rem (`.who`). `.msg.me` (tin của bạn) có
+**vạch hổ phách bên trái** (bạn là người); panel đang chạy có vạch xanh lạnh, chấm "đang gõ" xanh lạnh. Trạng thái và Các bước là một mặt cạnh hội thoại từ 60rem; từ 100rem hội thoại
+tối đa 64rem và cột trạng thái 28rem, đều từ mép trái. Khi "Duyệt và làm" đang mở, nút của nó là nút chính và Gửi chuyển thành nút viền.
 
 **Markdown Claude viết:** `md(text)` trong `core/md.ts` trả về `<div class="md">…</div>`. Nó escape mọi đoạn trước,
 chỉ tạo link `https`, dựng bảng bằng `.scroll`/`.num`/`.wrap` sẵn có. Chữ nhiều dòng do Claude viết (trả lời, báo
 cáo) thì dùng hàm này; chữ người gõ thì giữ nguyên bằng `esc()`.
 
 **Biểu đồ:**
-- `lineChart(...)` vẽ đường theo ngày, MA7 tím (`--c-ma7`), MA28 xanh ngọc nét đứt (`--c-ma28`). Một màu nhấn tím là luật cho giao diện; biểu đồ
-  cần hai đường phân biệt được ngay, nên MA28 có màu dữ liệu riêng (tím và tím nhạt trượt ngưỡng phân biệt của skill dataviz).
+- `lineChart(...)` vẽ đường theo ngày, MA7 xanh lạnh (`--c-ma7` = `--cool`), MA28 xám nét đứt (`--c-ma28`). Biểu đồ là số đo nên xanh lạnh, không bao giờ hổ phách; hai đường phân
+  biệt được ngay nhờ nét đứt (và nhãn cuối đường), không nhờ một màu dữ liệu thứ hai. Số ngày trên trục và `title` của vùng rê chuột
+  viết "dd/mm, tên: giá trị", giá trị thiếu là "chưa có" (không dấu gạch dài).
 - `bigChart(...)` là bản toàn màn hình: vùng vẽ giãn theo khung CSS cho (`preserveAspectRatio="none"`, nét không giãn),
   nhãn trục, số cuối và vạch mốc là HTML đặt theo %, nên giữ cỡ chữ dù điện thoại cầm dọc hay ngang hay màn 2560px.
   Đặt nó trong một khung có chiều cao (Report: `.report-zoom-chart`).
@@ -197,8 +211,7 @@ cáo) thì dùng hàm này; chữ người gõ thì giữ nguyên bằng `esc()`
 - `sparkline(...)` là biểu đồ nhỏ không trục.
 - `.charts` là lưới cho các thẻ biểu đồ. Trang app của Report chia mỗi nhóm thành `.report-cards` trên lưới 12 cột: `spans(n, max)`
   tính số cột cân bằng (4 thẻ = 2×2 ở 3 cột) và hàng cuối chia đều hàng, nên không hàng nào có ô trống. Dưới thanh tab app có một hàng chip
-  nhảy tới từng nhóm (`.report-jump`, HTML thường); 15 thẻ "Ads theo format" nằm trong `<details>` đóng sẵn. Bảng Điểm KPI ở `/report`
-  xếp lại thành khối dưới 48rem (`table.restack`, ô Điểm đứng thứ hai).
+  nhảy tới từng nhóm (`.report-jump`, HTML thường); 15 thẻ "Ads theo format" nằm trong `<details>` đóng sẵn.
 
 **Ẩn bớt:** `<details><summary>…</summary>…</details>`.
 
@@ -213,6 +226,8 @@ cáo) thì dùng hàm này; chữ người gõ thì giữ nguyên bằng `esc()`
 - **Bàn phím:** mỗi trang có link "Tới nội dung" là điểm Tab đầu tiên (`.skip`, đưa focus vào `<main id="main" tabindex="-1">`); trang task có thêm
   "Tới ô trả lời" ở đầu hội thoại. Viền focus của tab không bị dải cuộn cắt (`outline-offset: -2px`). Không tự focus ô trả lời lúc mở trang:
   phím cách để cuộn sẽ gõ vào ô.
+- **Không che focus (WCAG 2.4.11):** `scroll-padding-bottom` bằng chiều cao dock dưới 40rem, và 12rem trên trang task (khung trả lời dính; về 0 khi focus nằm trong khung, nếu không Chrome cuộn trang xuống từng phím để "thấy" con trỏ), nên một link hay nút tới bằng Tab luôn cuộn ra khỏi chỗ bị che. Nút chép tin của Claude và các nút "Xác nhận", "Sửa", "Bỏ" ở Theo dõi có tên đọc được kèm giờ hay tên đợt (màn hình đọc không nghe hàng chục nút giống hệt nhau).
+- **Panel là lưới một cột co được** (`grid-template-columns: minmax(0, 1fr)`): một `<details>` đã mở chứa bảng không kéo panel rộng hơn điện thoại (trước đó bị cắt mất cột số ở 360px, review 01/12).
 - **High contrast và in:** `forced-colors` thêm viền cho nút, chip và tab hiện hành (màu nền bị thay mất); khi in, khung trả lời của trang task ẩn.
 - **Nén:** `server.ts encode()` nén gzip (`node:zlib`) mọi trả lời chữ trên 1 KB khi trình duyệt nhận; trang Hôm nay 134 KB còn 26 KB. Không
   tách CSS ra file riêng (đổi CSP) và không lọc CSS theo trang (CSS của một module có khi được module khác dùng).
@@ -222,21 +237,29 @@ cáo) thì dùng hàm này; chữ người gõ thì giữ nguyên bằng `esc()`
 | Trang | Điện thoại (<40rem) | 48 đến 80rem | ≥80rem | ≥120rem |
 |---|---|---|---|---|
 | Hôm nay | Cần để ý 3 dòng + "Xem thêm N", số 4 app, rồi Đang chờ bạn | 2 cột; rail xuống sau, 2 cột | chính 2 cột + rail dính 20 đến 26rem | tile 4 một hàng, cảnh báo 2 cột |
-| Vận hành | Cần xử lý, rồi từng panel; nguồn dữ liệu chỉ hàng lỗi | 2 cột | chính + rail (panel hẹp, ngắn) | như 80rem |
-| Develop (bảng) | Chờ bạn, Xong (hàng gọn), Jira | hai hay ba lane | + Jira ở rail | thẻ Chờ bạn nhiều cột |
-| Develop (task) | thanh trạng thái dính, Các bước và Trạng thái gập, hội thoại sát mép | một cột (40rem), hai cột (48rem) | cột chính + cột phụ dính; hội thoại tối đa 60rem | cột phụ 28rem |
+| Vận hành | Cần xử lý, rồi từng panel (hộp chỉ khi cần bạn, còn lại là mục sổ); nguồn dữ liệu chỉ hàng lỗi | 2 cột | chính + rail (panel hẹp, ngắn, cả `market`) | như 80rem |
+| Develop (bảng) | Chờ bạn, Xong (hàng gọn), Jira | các làn là ô của một `.seam` (hai hay ba làn) | + Jira ở rail | như 80rem |
+| Develop (task) | thanh trạng thái dính, Các bước và Trạng thái gập, hội thoại sát mép | một cột (40rem), hai cột (48rem) | cột chính + cột phụ dính; hội thoại tối đa 64rem | cột phụ 28rem |
 
-## Bảng ánh xạ token (Astryx để tham chiếu)
+## Bảng token (Console)
 
-| Hub | Astryx | Ghi chú |
+| Token | Vai trò | Ghi chú |
 |---|---|---|
-| `--paper`, `--paper-2`, `--paper-3` | nền trang, mặt panel, mặt lõm | OKLCH, hai chế độ theo máy |
-| `--ink`, `--ink-2`, `--muted` | chữ chính, phụ, mờ | `--muted` ≥4,5:1 trên `--paper-2` và `--paper-3` (test) |
-| `--rule`, `--rule-2`, `--control` | đường kẻ, viền, viền điều khiển | `--control` ≥3:1 (WCAG 1.4.11) |
-| `--accent`, `--accent-fill` | màu nhấn làm chữ, làm nền | nền mang chữ trắng dùng `--accent-fill` |
-| `--good/warn/bad` và `-bg` | trạng thái | luôn kèm chữ hay ký hiệu |
-| `--radius-card/inner/xs` | bo 12/8/6 | đồng tâm |
+| `--paper`, `--paper-2`, `--paper-3` | nền trang, mặt panel, mặt sâu nhất | OKLCH, hai chế độ theo máy; `--raised` là bí danh của `--paper-2` |
+| `--ink`, `--ink-2`, `--muted` | chữ chính, phụ, mờ | `--muted` ≥4,5:1 trên cả ba nền (test) |
+| `--rule`, `--rule-2`, `--control` | đường kẻ, đường đậm (dòng được chọn), viền ô nhập và nút viền | `--control` ≥3:1 (WCAG 1.4.11); `--rule-2` chỉ ~2,1:1, nên không dùng cho viền của một điều khiển |
+| `--accent`, `--accent-fill`, `--accent-ink`, `--accent-soft` | hổ phách làm chữ, làm nền nút, chữ trên nền nút, nền nhạt | người: chờ owner, nút chính, hiện hành |
+| `--cool`, `--cool-soft` | xanh lạnh làm chữ và đường, nền nhạt | số đo: chỉ số, biểu đồ, phiên bản |
+| `--good/warn/bad` và `-bg` | trạng thái | luôn kèm chữ hay ký hiệu; `--warn` cùng màu hổ phách |
+| `--c-raw`, `--c-ma7`, `--c-ma28`, `--c-grid` | biểu đồ | MA7 là `--cool`, MA28 xám đứt nét |
+| `--font`, `--mono` | Hanken Grotesk, Reddit Mono | xem Nguyên tắc |
+| `--radius-card/inner/xs/pill` | bo 10 / 6 / 4 / 4 | panel 10, nút và ô nhập 6, chip 4 (không còn viên thuốc) |
+| `--shadow-card`, `--shadow-raised` | không bóng; vòng 1px | vật nổi được phân biệt bằng đường kẻ |
 | `--space-*`, `--gap`, `--gutter` | nhịp 4px | `--gap` đổi theo chiều rộng |
+
+Thành phần dùng chung đã đổi dáng (selector giữ nguyên): `.panel` (một bậc trên nền, viền 1px, không bóng), `.seam` (các ô cắt từ một mặt, ngăn bằng đường 1px, thay cho hàng thẻ rời),
+`.pill` (chip trạng thái: viền 1px, bo 4px, nhạt theo nghĩa; không còn viên thuốc đặc), `.count` (hổ phách), tab chữ với đường hổ phách 2px ở mép thanh (không icon; dock điện thoại giữ icon),
+`button` (hổ phách, một nút chính một màn) và `.ghost` (viền), ô nhập trên `--paper-3` với viền focus hiện ngay (không `transition` trên `box-shadow`), `.alert-go` ("Xem": link chữ xanh lạnh). Màu nhấn (owner 01/12, "ít màu quá, chỗ cần nhấn cũng màu trắng"): số lớn (`.fig`, `.big`), id, phiên bản (`.measured`, `.tag`) và link đi vào dữ liệu ("Xem", link ở đầu panel, crumb) là xanh lạnh; nhãn tab hiện hành, đầu làn Chờ bạn và nền ấm 9% của panel đang cần bạn (`.needs-you`) là hổ phách.
 
 ## CSS riêng của module
 
@@ -262,52 +285,58 @@ Chụp ảnh trước và sau cho một PR: `BASE=http://127.0.0.1:8791 node scr
 Trang chỉ đọc lại code khi khởi động lại tiến trình (CSS của module cũng vậy). Cần dữ liệu mẫu (ví dụ task Develop) thì dùng
 `HUB_DATA` trỏ vào một bản sao, đừng ghi vào `data/hub.db` thật.
 
-## Trang Thông báo và chuông (module `notify`)
+## Trang Vận hành, Phản hồi, Thông báo (Console, 01/12)
 
-- **Chuông:** trên thanh trên, trước đồng hồ (`.top-end`), ô bấm 44px, số chưa đọc màu nhấn tím (tin mới, không phải lỗi;
-  số đỏ của "Hôm nay" vẫn là việc cần để ý). Chỉ hiện khi một module đặt `bell.href`; trang `bare` không có.
-- **Trang `/ops/notify`:** panel "Thông báo đẩy" đứng trước (trên điện thoại nút bật không bị đẩy xuống dưới 100 thông báo),
-  rồi "Đã báo" (mới nhất trước, chip "Mới" và vạch tím bên trái cho thông báo chưa đọc). Hai chip lọc ở đầu danh sách là link
-  phía server ("Tất cả", "Gấp và Cần xem" = `?tone=bad,warn`; 100 dòng tính sau khi lọc). Mỗi ngày giờ VN một `h3` ("Hôm nay", "Hôm
-  qua", dd/mm) kèm số dòng, dòng chỉ ghi HH:MM (giờ đầy đủ trong `title`); tiêu đề thông báo gạch chân; "đã đẩy tới N máy" không
-  in (chỉ in khi đáng chú ý: yên lặng, lỗi, đang gửi). Mở trang không lọc là đã đọc hết, trang lọc chỉ đánh dấu các dòng nó hiện;
-  trang không tự tải lại. Tablet: hai panel cạnh nhau; từ 80rem danh sách rộng 2 cột. "Máy đã bật": dòng của máy đang xem có "(máy này)" (`push.js` tìm dòng theo `data-device`, id do hub trả khi lưu; trang không bao giờ mang endpoint đẩy). Chưa có nút tắt: owner chọn chỉ đánh dấu (plan 19f), thêm khi owner muốn.
+- **Vận hành, "một panel là hộp chỉ khi nó cần bạn":** `src/modules/ledger.ts` (`needsYou`, `ledger`, `ledgerCss`) cho mọi module Vận hành một quy tắc: panel có cảnh báo, bộ lấy số đang lỗi hay
+  session đang chờ bạn dưới 12 giờ là một panel có mặt nền; còn lại là một **mục sổ yên lặng** (đường kẻ mảnh phía trên, không nền, tiêu đề nhỏ). Trang dẫn bằng "Cần xử lý" và các panel đang có chuyện,
+  phần còn lại ngắn. Hàng gọn: Usage mỗi hạn mức một dòng, Crash 24h mỗi app một tên, `.big` crash-free và một dòng đếm, Remote Config mỗi app một dòng, Agent là tiêu đề cộng dự án và tuổi,
+  `market` ở rail để hai chồng kết thúc gần nhau. Đồng hồ đo (`meter`) xanh lạnh, hổ phách từ 80% ngưỡng, đỏ ở ngưỡng; hổ phách không còn là màu dữ liệu. Các dòng "Chờ bạn" có vạch hổ phách (người).
+- **Phản hồi:** hộp thư là một sổ theo app; số đếm đầu trang là link thường, không chip. Mỗi dòng: người gửi, giờ, **chữ của chính user** (tiêu đề là mẫu của form, nên để sau), rồi link tiêu đề nhỏ và mờ kèm tag.
+  Chữ Ả Rập, Hindi căn trái. Chỉ chủ đề crash và thanh toán còn chip hổ phách, các chủ đề khác là chữ. Panel trang Play là một hàng mỗi app, điểm đánh giá thẳng mép phải.
+- **Chuông:** trên thanh trên, trước đồng hồ (`.top-end`), ô bấm 44px, số chưa đọc là `.count` hổ phách (tin mới, không phải lỗi). Chỉ hiện khi một module đặt `bell.href`; trang `bare` không có.
+- **Trang `/ops/notify`:** panel "Thông báo đẩy" đứng trước (trên điện thoại nút bật không bị đẩy xuống dưới 100 thông báo), rồi "Đã báo" là **sổ theo ngày**: mỗi ngày giờ VN một `h3`
+  ("Hôm nay", "Hôm qua", dd/mm) kèm số dòng trên một đường kẻ; mỗi dòng có giờ HH:MM ở cột đơn cách riêng (giờ đầy đủ trong `title`), tiêu đề gạch chân, chip trạng thái và hai dòng nội dung
+  (nội dung nhiều phần ghi mỗi phần một dòng, hiển thị thôi: thông báo gửi đi không đổi); dòng chưa đọc có vạch hổ phách. "đã đẩy tới N máy" không in (chỉ khi đáng chú ý: yên lặng, lỗi, đang gửi).
+  Bộ lọc là hai tab chữ gạch chân hổ phách ở tab hiện hành, link phía server ("Tất cả", "Gấp và Cần xem" = `?tone=bad,warn`; 100 dòng tính sau khi lọc). Mở trang không lọc là đã đọc hết, trang lọc chỉ
+  đánh dấu các dòng nó hiện; trang không tự tải lại. Từ 80rem công tắc đẩy dính, từ 120rem danh sách rộng 3 trong 4 cột. "Máy đã bật": dòng của máy đang xem có "(máy này)" (`push.js` tìm dòng theo `data-device`, id do hub trả khi lưu;
+  trang không bao giờ mang endpoint đẩy). Chưa có nút tắt: owner chọn chỉ đánh dấu (plan 19f), thêm khi owner muốn.
 - **Script `push.js`** (owner duyệt Web Push 09/11, cần script để đăng ký): không có nó thì trang vẫn liệt kê, chỉ không
   bật được thông báo đẩy. Chữ đặt bằng `textContent`. Không gọi `subscribe()` thật khi kiểm thử (nó đăng ký với dịch vụ
   đẩy của Google): xem thử bằng cách thay `PushManager.prototype.subscribe` trong trang.
+- **Chỗ trống đã ghi:** không có logic cho một dòng thông báo tải lỗi riêng, hộp thư rỗng vì lỗi (chỉ dòng `stale` chung), hoàn tác "Đã xem" ở `/ops/agents/seen`. Giá trị thiếu ở nhiều chỗ là "chưa có" (không dấu gạch dài: Hallmark 19).
 
 ## Trang Theo dõi (module `track`)
 
-- **Bảng:** mỗi đợt đang chạy một panel (`.track-card`), một đợt đứng một mình thì rộng cả hàng ở 48 đến 80rem (`track-solo`). Đầu thẻ là
-  dòng kết luận `verdictLine()` (cũng đầu panel Tổng quan của trang một đợt): chip luôn có nền, chỉ số chính, mức chênh B so với A kèm
-  khoảng 95%, và "Đã kết luận ngày X" hay "Kết luận từ ngày X"; trước ngày đó chip ghi "Tạm thời: …" màu xám. Chỉ số chính không lặp
-  lại thành một hàng bên dưới; các chỉ số khác màu trung tính, cột kết luận ghi "Tham khảo", chỉ số chính gắn "(chính)" ở thẻ, biểu đồ
-  mức chênh và bảng đầy đủ. Dưới đó: A và B, từ lúc nào (giờ VN), thanh tỉ lệ user mới mỗi nhánh (`.track-split`, vạch là tỉ lệ kỳ
-  vọng), chip SRM, ngày kết luận, số đến ngày nào và cũ bao nhiêu (cũng khi RC đã dừng đợt mà đợt vẫn mở). Rồi panel gợi ý (nút, không
-  ô chữ, vì trang nhóm tự tải lại): 5 gợi ý mới nhất hiện, phần còn lại trong `<details class="track-more">` "Cũ hơn (N)", gom theo app
-  khi quá 8; mỗi gợi ý có `id="sg-<id>"` và "Bỏ" đưa về gợi ý kế tiếp (không về đầu panel). Dòng thời gian 30 ngày (một hàng mỗi app,
-  mốc là hình CSS kèm `title`, đợt là thanh bấm được; gợi ý không vẽ vì đã có danh sách ở trên); "Các mốc gần đây" mở sẵn ở điện thoại,
-  gập từ 40rem (hai bản, CSS hiện một); panel "Khác". Nút sửa là `<a class="btn ghost">`, "Ghi đợt mới" là nút chính.
-- **Hai nhánh:** A là `--ink-2` nét đứt (nhánh gốc), B là `--accent`; luôn có chú thích và nhãn cuối đường, không chỉ màu.
-  Hub chưa có cặp token màu phân loại thứ hai: kiểm bằng validator của skill dataviz, xám/tím trượt ngưỡng chroma, tím/tím
-  nhạt trượt ngưỡng phân biệt, nên dùng nét đứt làm mã hoá phụ.
-- **Biểu đồ `xyChart`** (`lib/svg.ts`): trục x là số (giờ, ngày từ lúc cài), dựng như `bigChart` (vùng vẽ giãn, chữ HTML
-  giữ cỡ), nên cần một khung có chiều cao (`.track-xy { height: 13rem }`); màu nét do class của module.
-- **Mức chênh:** `.track-forest`, trục đối xứng quanh 0 theo các chỉ số đủ mẫu; điểm vượt trục rỗng ruột, số bên cạnh là giá trị.
-  Chỉ chỉ số chính có màu xanh/đỏ, và chỉ khi đã kết luận.
-- **Form đợt:** `input[type=datetime-local]` theo giờ VN (stylesheet chung chưa có kiểu cho loại ô này: module tự thêm), ô
+Dựng lại 01/12 theo Console (D35): kết luận là chữ lớn nhất của thẻ, không còn chip màu đặc.
+- **Bảng:** mỗi đợt đang chạy một panel (`.track-card`); một đợt đứng một mình thì rộng cả hàng và tách hai cột khi đủ rộng (`track-solo`), nhiều đợt
+  nằm cạnh nhau trong các cột của bảng. Đầu thẻ là **dòng kết luận** `verdictLine()` (cũng đầu panel "B so với A" của trang một đợt):
+  `.track-word` ("B tốt hơn", "B kém hơn", "Chưa thấy khác biệt", "Tạm thời: …") cộng mức chênh `.track-verdict` kèm khoảng 95%. Chỉ xanh hay đỏ
+  khi đã kết luận và có kết quả tốt hay xấu; còn tạm thời hay chưa khác biệt là màu chữ thường. Dưới đó là chỉ số chính, "Đã kết luận ngày X"
+  hay "Kết luận từ ngày X". Rồi biểu đồ mức chênh (chỉ số chính và ba chỉ số chính phụ `HEADLINE` trên cùng một trục), A và B (`.tag`, đơn cách), từ lúc nào
+  (giờ VN), thanh tỉ lệ user mới mỗi nhánh (`.track-split`, vạch là tỉ lệ kỳ vọng), SRM, số đến ngày nào và cũ bao nhiêu.
+  **Chip chỉ còn cho trạng thái thật:** "Lỗi" (một chip cho mỗi lần chạy hỏng, mỗi nguồn lỗi là một dòng chữ), "SRM", "So trước/sau" và chip trạng thái trang một đợt.
+  Nhãn nguồn, A/B, "Chia đúng" và "Chưa đủ số" là chữ thường.
+- **Gợi ý:** một sổ, mỗi gợi ý một hàng (tên và nguồn, A và B, giờ, ghi chú). "Xác nhận" là nút viền (hổ phách nằm ở nút chính của trang một đợt chưa có kết luận),
+  "Dùng giờ dữ liệu", "Sửa" và "Bỏ" là nút chữ gạch chân. 5 gợi ý mới nhất hiện, phần còn lại trong `<details class="track-more">` "Cũ hơn (N)", gom theo app
+  khi quá 8; mỗi gợi ý có `id="sg-<id>"` và "Bỏ" đưa về gợi ý kế tiếp. Từ 80rem panel này nằm cạnh "Khác", từ 120rem rộng ba cột.
+- **Dòng thời gian 30 ngày:** một hàng mỗi app; **phiên bản mới là hình thoi xanh lạnh, đợt phát hành Play là hình thoi rỗng**, các mốc khác là mực trung tính,
+  đợt so sánh là thanh nhạt xanh lạnh bấm được; làn cao 48px để chạm được. "Các mốc gần đây" mở sẵn ở điện thoại, gập từ 40rem.
+- **Hai nhánh:** **B là `--cool` nét liền, A là xám nét đứt** (nhánh gốc); luôn có chú thích và nhãn cuối đường, không chỉ màu. Hổ phách không dùng cho đường dữ liệu.
+- **Biểu đồ `xyChart`** (`lib/svg.ts`): trục x là số (giờ, ngày từ lúc cài), dựng như `bigChart` (vùng vẽ giãn, chữ HTML giữ cỡ), nên cần một khung có chiều cao
+  (`.track-xy { height: 13rem }`); màu và độ dày nét do class của module (B dày hơn A). Cột nhãn cuối đường 6,5rem làm vùng vẽ còn khoảng 170px ở 390px.
+- **Mức chênh:** `.track-forest` là một `<ul>` với một hàng trục, mỗi chỉ số một thanh khoảng tin cậy trên trục đối xứng quanh 0 (chỉ số đủ mẫu); chỉ số chính
+  đi đầu, màu xanh lạnh và đậm hơn, và chỉ chuyển xanh lá hay đỏ khi đã kết luận. Bố cục đổi theo chiều rộng của chính danh sách (container query), không theo cửa sổ.
+- **Form đợt:** `input[type=datetime-local]` theo giờ VN (module tự có bản sao của kiểu ô nhập, `.track-fields input[type=datetime-local]`), ô
   "Số ngày trước khi kết luận" (1–28, mặc định 7). Lưu form giữ giờ RC chính xác tới giây khi phút không đổi.
-- **Tổng quan của đợt:** `.kv` và `.tag` trong `.track-aside` được xuống dòng (condition RC dài như
-  `AB_NativeCollap_Close_1103` không kéo rộng panel ở 360 px).
+- **Tổng quan của đợt:** `.kv` và `.tag` trong `.track-aside` được xuống dòng (condition RC dài như `AB_NativeCollap_Close_1103` không kéo rộng panel ở 360 px).
+  Một gợi ý chưa có kết luận đặt "Tổng quan" lên đầu, nơi có nút "Xác nhận" hổ phách.
+- **Chỗ trống đã ghi:** màn một đợt chưa có logic cho lỗi khi tải riêng, hoàn tác "Bỏ" hay "Xác nhận"; không có kết luận khi chỉ số chính chưa có số (thẻ chỉ hiện sự kiện).
 
-## Trang Điểm KPI (module `kpi`)
+## Trang Report (module `report`)
 
-Vẽ như trang KPI của công ty (owner 25/11), bằng token của hub.
-- **Panel:** 4 ô đếm trên bảng (chấm màu, nhãn, số; không nền), bảng có chip thang chính, user mới 7 ngày, điểm thang chính
-  cùng thanh `progress.kpi-bar` trên một hàng, chữ "Đạt chuẩn / Gần đạt / Chưa đạt" bên dưới. Thang phụ in nhạt.
-- **Trang `/report/kpi/:app`:** 3 ô tổng (thang chính viền tím), dòng mẫu 7 ngày, "Cách tính điểm" gập trong `details`. Mỗi chỉ
-  số: tên, mô tả, nguồn, giá trị, rồi mỗi thang một ô `.kpi-chip` tô nền theo mức đạt (`--good-bg`, `--warn-bg`, `--bad-bg`;
-  chưa có số `--mute-bg`), luôn kèm chữ "Đạt N%" và điểm, nên màu không đứng một mình. Thang chính viền tím và ghi ", chính".
-  Thang không tính chỉ số, hay chỉ số chưa đủ mẫu: ô viền nét đứt, không nền. Quá trần: chip "Vượt trần" và "thật N%, tính
-  M%" (không cho chỉ số chất lượng). Ô này là chip trạng thái như `pill`, không phải thẻ, nên được có nền trong panel.
-- 3 ô thang nằm cùng hàng ở mọi chiều rộng (360 px vẫn vừa, chữ trong ô tự xuống dòng); từ 60rem chúng sang bên phải tên.
+- **`/report`, panel "Hôm qua của N app":** **DAU dẫn đầu** từng hàng, cỡ lớn (36px từ 80rem); mỗi chỉ số, DAU cũng vậy, có số, mũi tên và đường nhỏ 30 ngày dưới nó (owner 01/12: giữ đường nhỏ ở cả sáu chỉ số). Đường cơ sở thẳng hàng qua các cột.
+  Từ 120rem bảng giữ bề rộng đọc 96rem, ghi chú và sổ lần chạy nằm cạnh. Điện thoại: mỗi app là một khối, DAU và đường ở trên, các số còn lại hai cột (ba cột từ 40rem). Sổ lần chạy là chữ có dấu tích; chỉ bước lỗi hay chưa cấu hình vẫn là chip. "Bất thường" là chip hổ phách (độ lệch, không phải lỗi).
+- **Hôm nay:** `today()` của report vẽ bốn app thành một mặt `.seam`. Một `.seam` cần hàng cuối đầy, nếu không ô trống lộ màu đường kẻ (4 app vừa 1, 2 và 4 cột).
+- **`/report/app/<id>`:** mỗi nhóm biểu đồ là một `.seam` (không phải 46 panel); chip nhảy nhóm là link thường; dòng đọc đặt số bên trái và hai mũi tên bên phải;
+  nơi chip hay cảnh báo trỏ tới (`:target`) có vạch hổ phách bên trái; chữ trục co theo bề rộng ô và biểu đồ dừng ở 64rem. Trang phóng to: link quay lại là `.btn.ghost` với mũi tên vẽ bằng CSS, mốc là bảng ngày và nhãn.
+- **Đã ghi, chưa làm:** trang từng app và trang phóng to không có thông báo "dữ liệu cũ" hay "lần chạy lỗi" (chỉ panel `/report` có), và không có trạng thái lỗi riêng cho một biểu đồ mà truy vấn hỏng.

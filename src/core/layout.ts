@@ -41,7 +41,8 @@ export function layout(o: { title: string; body: string; nav: NavItem[]; active:
   return `<!doctype html><html lang="vi"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="description" content="Hub làm việc: số của 4 app, task với Claude, A/B, vận hành và phản hồi user.">
-<meta name="theme-color" content="#f5f6f8" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#101217" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#faf8f4" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#0d1013" media="(prefers-color-scheme: dark)">
+<link rel="preload" href="/fonts/hanken-grotesk-latin-v12.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="/fonts/hanken-grotesk-vietnamese-v12.woff2" as="font" type="font/woff2" crossorigin>
 ${o.refresh ? `<meta http-equiv="refresh" content="${every}">` : o.noscriptRefresh ? '<noscript><meta http-equiv="refresh" content="60"></noscript>' : ''}<title>${esc(o.title)} · Work Hub</title>
 <link rel="icon" href="/icon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="/icon.png">
 <style>${CSS}${o.css ?? ''}</style></head>${o.bare ? `<body class="bare"><main class="page" id="main" tabindex="-1">${o.body}</main></body></html>` : `<body>

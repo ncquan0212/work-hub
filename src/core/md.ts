@@ -13,6 +13,8 @@ export function inline(s: string) {
   const codes: string[] = []
   return esc(s.replace(/\0/g, '').replace(/`([^`\n]+)`/g, (_, c) => `\0${codes.push(c) - 1}\0`))
     .replace(/\[([^\]\n]+)\]\((https:\/\/[^\s)\0]+)\)/g, (_, t, u) => A(u, t))
+    // a file reference (`[a.ts:42](src/a.ts#L42)`, as the VS Code entrypoint asks for, D36): its text as code, no link
+    .replace(/\[([^\]\n]+)\]\((?![a-z][\w+.-]*:)([^\s)\0]+)\)/gi, (_, t) => `<code>${t}</code>`)
     .replace(/(^|[\s(])(https:\/\/[^\s<\0]*[^\s<\0.,;:!?)])/g, (_, pre, u) => pre + A(u, u))
     .replace(/\*\*(?=\S)(.+?)\*\*/g, '<strong>$1</strong>')
     .replace(/(^|[^*\w])\*(?=[^\s*])([^*]*?[^\s*])\*(?![*\w])/g, '$1<em>$2</em>')

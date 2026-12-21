@@ -1,7 +1,7 @@
 // HTTP: access control, routing, the shared layout. Listens on 127.0.0.1 only; other devices come in
 // through `tailscale serve` (see access.ts).
 import { randomBytes, timingSafeEqual } from 'node:crypto'
-import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { join } from 'node:path'
 import { gzipSync } from 'node:zlib'
@@ -9,7 +9,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { DATA } from '../config.ts'
 import { bell, unread } from '../lib/notify.ts'
 import { checkAccess, sameOrigin, type AccessConfig } from './access.ts'
-import { board, esc, section } from './html.ts'
+import { board, esc } from './html.ts'
 import { layout, type NavItem } from './layout.ts'
 import { log } from './log.ts'
 import { collectAlerts, groupPage, todayPage, urgent } from './pages.ts'
@@ -20,6 +20,10 @@ import { GROUPS, type Module, type Req, type Res, type Route, type Slot, type Up
 // the hub's icon (tab, bookmark, home screen; layout.ts links it). favicon.ico is the PNG: browsers that ask for it read it
 const ICON_SVG = readFileSync(join(import.meta.dirname, 'icon.svg')), ICON_PNG = readFileSync(join(import.meta.dirname, 'icon.png'))
 const ICONS: Record<string, [string, Buffer]> = { '/icon.svg': ['image/svg+xml', ICON_SVG], '/icon.png': ['image/png', ICON_PNG], '/favicon.ico': ['image/png', ICON_PNG] }
+// the hub's two typefaces (core/fonts, SIL OFL, licences beside them), served from here because the CSP allows no other font source.
+// The file names carry the upstream version (-v12, -v5): a new version of a font is a new file name, so the browser may keep each for a year
+const FONT_DIR = join(import.meta.dirname, 'fonts')
+const FONTS = new Map<string, Buffer>(readdirSync(FONT_DIR).filter(f => f.endsWith('.woff2')).map(f => [`/fonts/${f}`, readFileSync(join(FONT_DIR, f))]))
 // the service worker that shows Web Push notifications (architecture.md "Thông báo"). At /sw.js because a worker's scope is
 // at most its own folder, and it must cover every page a notification opens. no-store (SECURITY_HEADERS): updates reach
 // the browsers on their next visit
@@ -68,7 +72,7 @@ export function encode(type: string, body: string | Buffer, accept: unknown): { 
   return { body: gzipSync(body), headers: { vary: 'accept-encoding', 'content-encoding': 'gzip' } }
 }
 
-const SECURITY_HEADERS = {
+export const SECURITY_HEADERS = {
   'cache-control': 'no-store',
   'x-content-type-options': 'nosniff',
   // LOAD-BEARING: not 'no-referrer'. Under it browsers send `Origin: null` on form POSTs and sameOrigin()
@@ -79,8 +83,8 @@ const SECURITY_HEADERS = {
   // script-src 'self': develop's paste.js and chat.js (owner 2026-11-09). Nothing inline. LOAD-BEARING: nosniff
   // above, so no other same-origin response (JSON, a stored image, a text/plain error) can be run as a script.
   // blob: shows images pasted into a form before they are sent; connect-src 'self': develop's chat.js sends and polls
-  // the task page with fetch (owner 2026-11-09)
-  'content-security-policy': "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; img-src 'self' data: blob:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+  // the task page with fetch (owner 2026-11-09); font-src 'self': the two typefaces in core/fonts (owner 2026-12-01)
+  'content-security-policy': "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
 }
 
 /** Pages full of folds (health rows, agents, tables, the timeline; on a phone the alert list of Hôm nay): a reload closes whatever the owner opened,
@@ -121,7 +125,8 @@ export function startServer(o: { modules: Module[]; scheduler: Scheduler; db: Da
 
   /** A GET that fails shows a page in the hub's own frame, with the way home. */
   function problem(res: ServerResponse, status: number, title: string, text: string, v: View) {
-    page(res, '/', { title, status, noRefresh: true, body: board(section(title, `<p>${esc(text)}</p><p><a class="btn" href="/">Về trang Hôm nay</a></p>`, '', '', { span: 'all' })) }, v)
+    // no heading in the panel (the page's h1 is the title) and no tab marked current: the page belongs to none of them
+    page(res, '/problem', { title, status, noRefresh: true, body: board(`<div class="panel span-all"><p>${esc(text)}</p><p><a class="btn" href="/">Về trang Hôm nay</a></p></div>`) }, v)
   }
 
   async function handle(req: IncomingMessage, res: ServerResponse) {
@@ -152,6 +157,7 @@ export function startServer(o: { modules: Module[]; scheduler: Scheduler; db: Da
     const v = view()
 
     if (method === 'GET' && path === '/sw.js') return send(res, 200, 'text/javascript; charset=utf-8', SW)
+    if (method === 'GET' && FONTS.has(path)) return send(res, 200, 'font/woff2', FONTS.get(path)!, { 'cache-control': 'private, max-age=31536000, immutable' })
     if (method === 'GET' && Object.hasOwn(ICONS, path)) return send(res, 200, ICONS[path][0], ICONS[path][1], { 'cache-control': 'private, max-age=86400' })
     if (method === 'GET' && path === '/') return page(res, '/', { title: 'Hôm nay', body: todayPage(modules, state, v), every: SLOW_EVERY }, v)
     const g = groups.find(x => `/${x.id}` === path)

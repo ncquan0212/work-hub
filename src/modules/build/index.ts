@@ -48,13 +48,31 @@ function taskTree(db: DatabaseSync, taskId: number | null, app: App & { repo: st
 }
 
 const CSS = String.raw`
+/* Build and install: the device it installs to, one row per app (what is on the phone, and the way to build it), then the jobs as a ledger */
+.build-panel { max-width: 64rem }
+.build-sheet { grid-column: 1 / -1; grid-template-columns: minmax(0, 1fr) }
+@media (min-width: 60rem) { .build-sheet { grid-template-columns: minmax(18rem, 22rem) minmax(0, 1fr) } }
 .build-dev { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2xs) var(--space-sm); padding-bottom: var(--space-sm); border-bottom: 1px solid var(--rule); margin-bottom: var(--space-sm) }
 .build-dev details { flex-basis: 100% }
 .build-dev summary { font-size: var(--text-sm); color: var(--muted); cursor: pointer }
+.build-help { flex-basis: 100%; margin: 0 }
 .build-connect { margin-top: var(--space-xs) }
 .build-connect input { width: 7rem }
-.build-app { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-xs) var(--space-sm) }
-.build-app form { margin: 0 }
+.build-app { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--space-2xs) var(--space-sm) }
+.build-app-name { grid-column: 1 }
+.build-on { grid-column: 1; display: flex; flex-wrap: wrap; gap: var(--space-2xs) }
+.build-app > form, .build-app > a { grid-column: 2; grid-row: 1 / span 2; margin: 0 }
+.build-busy { grid-column: 1 / -1; margin: 0 }
+@media (min-width: 48rem) {
+  .build-app { grid-template-columns: 12rem minmax(0, 1fr) auto }
+  .build-on { grid-column: 2; grid-row: 1 }
+  .build-app > form, .build-app > a { grid-column: 3; grid-row: 1 }
+}
+.build-job { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2xs) var(--space-sm) }
+.build-job .pill { min-width: 4.5rem; justify-content: center }
+.build-job > a { flex: 1 1 10rem; min-width: 0 }
+.build-job-when { margin-left: auto; color: var(--muted); font-size: var(--text-sm); white-space: nowrap }
+.build-job-err { flex-basis: 100%; color: var(--ink-2); font-size: var(--text-sm); overflow-wrap: anywhere }
 /* the shared .kv keeps values on one line: a folder path or a long step would widen the page past a phone */
 .build-kv dd { white-space: normal; overflow-wrap: anywhere; min-width: 0 }
 .build-log { white-space: pre-wrap; overflow-wrap: anywhere; font: 400 var(--text-xs)/1.45 var(--mono); max-height: 70vh; overflow-y: auto; margin: var(--space-sm) 0 0 }
@@ -67,11 +85,11 @@ function connectForm(v: View, d: Device) {
 }
 
 function deviceBlock(v: View, d: Device) {
-  const head = `${pill(d.ok ? 'ok' : 'warn', d.ok ? 'đã kết nối' : 'chưa kết nối')}<b>${esc(d.name)}</b><span class="muted">${esc(serial(d.ip))}</span>`
-  const help = 'Máy khởi động lại thì cổng 5555 mất: ở máy, bật Tùy chọn nhà phát triển → Gỡ lỗi không dây (cần Wi-Fi), nhập cổng ở dòng "Địa chỉ IP và cổng".'
+  const head = `${pill(d.ok ? 'ok' : 'warn', d.ok ? 'đã kết nối' : 'chưa kết nối')}<b>${esc(d.name)}</b><span class="muted measured">${esc(serial(d.ip))}</span>`
+  const help = 'Máy khởi động lại thì cổng 5555 mất: ở máy, bật Tùy chọn nhà phát triển → Gỡ lỗi không dây (cần Wi-Fi), nhập cổng ở dòng “Địa chỉ IP và cổng”.'
   return `<div class="build-dev">${head}${d.ok
     ? `<details><summary>Máy vừa khởi động lại?</summary><p class="sub muted">${esc(help)}</p>${connectForm(v, d)}</details>`
-    : `<p class="sub muted" style="flex-basis:100%">${esc(help)} Máy tắt Tailscale hay ngoài mạng thì bật lại rồi tải lại trang.</p>${connectForm(v, d)}`}</div>`
+    : `<p class="sub muted build-help">${esc(help)} Máy tắt Tailscale hay ngoài mạng thì bật lại rồi tải lại trang.</p>${connectForm(v, d)}`}</div>`
 }
 
 /** The "Build và cài" form for an app; `taskId` builds that task's tree. Used on the board and on a Develop task page.
@@ -94,8 +112,8 @@ export function buildForm(v: View, app: App, taskId?: number) {
 }
 
 function jobLine(j: Job, now: number) {
-  return `<li><div class="row">${jobPill(j)}<a href="/develop/build/job/${j.id}"><b>${esc(jobTitle(j))}</b></a>${j.version ? `<span class="tag">${esc(j.version)}</span>` : ''}</div>
-    <div class="sub muted">${esc(ago(j.created_at, now))}${j.error ? `, ${esc(cut(j.error, 120))}` : ''}</div></li>`
+  return `<li class="build-job">${jobPill(j)}<a href="/develop/build/job/${j.id}"><b>${esc(jobTitle(j))}</b></a>${j.version ? `<span class="tag">${esc(j.version)}</span>` : ''}
+    <span class="build-job-when">${esc(ago(j.created_at, now))}</span>${j.error ? `<span class="build-job-err">${esc(cut(j.error, 120))}</span>` : ''}</li>`
 }
 
 function jobPage(v: View, j: Job) {
@@ -106,7 +124,7 @@ function jobPage(v: View, j: Job) {
   const kv = [
     ['Trạng thái', jobPill(j)],
     ['Máy', esc(j.device)],
-    j.kind === 'build' && ['Commit', j.commit_hash ? `<span class="tag">${esc(j.commit_hash)}</span>` : '—'],
+    j.kind === 'build' && ['Commit', j.commit_hash ? `<span class="tag">${esc(j.commit_hash)}</span>` : 'chưa có'],
     j.kind === 'build' && j.dirty != null && ['Chưa commit', j.dirty ? `<span class="warn-t">${j.dirty} file</span>` : '0'],
     j.version && ['Đã cài', esc(j.version)],
     j.task_id && ['Task', `<a href="/develop/task/${j.task_id}">#${j.task_id}</a>`],
@@ -117,8 +135,9 @@ function jobPage(v: View, j: Job) {
   ].filter((x): x is string[] => !!x).map(([k, val]) => `<div><dt>${esc(k)}</dt><dd>${val}</dd></div>`).join('')
   const err = j.error ? `<p class="bad-t">${esc(j.error)}</p>` : ''
   const logBody = j.log ? `<pre class="build-log">${esc(j.log.split('\n').slice(-80).join('\n'))}</pre>` : empty(j.status === 'queued' ? 'Chưa chạy: runner nhận việc trong vài giây (một việc một lúc).' : 'Chưa có log.')
-  return board(section(jobTitle(j), `${err}<dl class="kv build-kv">${kv}</dl><p class="sub"><a href="/develop/build">Về Build và cài</a></p>`, `#${j.id}`, 'job')
-    + section('Log', logBody, j.status === 'running' ? 'trang tự tải lại mỗi phút; xong có thông báo' : '80 dòng cuối', 'log', { span: 2 }))
+  // the facts and the log are one sheet (a seam): the state beside what the build said, not two panels
+  return board(`<div class="seam build-sheet">${section(jobTitle(j), `${err}<dl class="kv build-kv">${kv}</dl><p class="sub"><a href="/develop/build">Về Build và cài</a></p>`, `#${j.id}`, 'job')
+    + section('Log', logBody, j.status === 'running' ? 'trang tự tải lại mỗi phút; xong có thông báo' : '80 dòng cuối', 'log')}</div>`)
 }
 
 function buildPanel(s: Slot<Device[]> | undefined, v: View) {
@@ -126,14 +145,14 @@ function buildPanel(s: Slot<Device[]> | undefined, v: View) {
   const apps = buildable().map(a => {
     const busy = busyTasks(v.db, a.key)
     const on = devices.flatMap(d => a.pkg in d.versions ? [`${d.name}: ${d.versions[a.pkg]}`] : [])
-    return `<li><div class="build-app"><div><b>${esc(a.name)}</b>${on.map(x => ` <span class="tag" title="versionCode trên máy">${esc(x)}</span>`).join('')}
-      ${busy.length ? `<div class="sub warn-t">${busy.map(id => `<a href="/develop/task/${id}">task #${id}</a>`).join(', ')} đang sửa repo này: build có thể lấy code đang làm dở</div>` : ''}</div>${buildForm(v, a)}</div></li>`
+    return `<li><div class="build-app"><b class="build-app-name">${esc(a.name)}</b><span class="build-on">${on.map(x => `<span class="tag" title="versionCode trên máy">${esc(x)}</span>`).join('')}</span>${buildForm(v, a)}
+      ${busy.length ? `<div class="sub warn-t build-busy">${busy.map(id => `<a href="/develop/task/${id}">task #${id}</a>`).join(', ')} đang sửa repo này: build có thể lấy code đang làm dở</div>` : ''}</div></li>`
   }).join('')
   const jobs = recentJobs(v.db, 5)
   const body = `${stale(s, v.now)}${devices.map(d => deviceBlock(v, d)).join('') || (s?.data ? '' : empty('Đang kiểm máy lần đầu…'))}
     <ul class="list">${apps}</ul>
     ${jobs.length ? `<h3 class="sub muted">Gần đây</h3><ul class="list">${jobs.map(j => jobLine(j, v.now)).join('')}</ul>` : ''}`
-  return section('Build và cài', body, 'build release (AAB cho Play và APK) trên Mac mini, cài APK qua adb', 'build', { span: 'all' })
+  return section('Build và cài', body, 'build release (AAB cho Play và APK) trên Mac mini, cài APK qua adb', 'build', { span: 'all', cls: 'build-panel' })
 }
 
 export const build: Module<Device[]> = {

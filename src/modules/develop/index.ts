@@ -40,13 +40,13 @@ const progress = (st: { done: boolean }[]) => {
   return `<progress class="develop-bar" value="${n}" max="${st.length}" aria-label="${n} trên ${st.length} bước xong"></progress>`
 }
 
-/** What the open turn is doing, one line: for a card in "Claude đang làm". */
+/** What the open turn is doing, one line: for a row in "Claude đang làm". */
 function liveLine(v: View, open: Turn | undefined) {
   if (!open) return ''
-  if (open.status === 'queued') return `<span class="develop-card-live is-queued"><span>Chờ runner nhận lượt</span></span>`
-  if (takesReply(open)) return `<span class="develop-card-live"><span>Chờ việc chạy nền</span></span>`
+  if (open.status === 'queued') return `<span class="develop-card-live is-queued">Chờ runner nhận lượt</span>`
+  if (takesReply(open)) return `<span class="develop-card-live">Chờ việc chạy nền</span>`
   const last = activity(v.db, open.id, 1)[0]
-  return `<span class="develop-card-live"><span>${esc(last ? shortPaths(last.text) : open.status === 'cancel' ? 'Đang dừng' : 'Đang bắt đầu')}</span></span>`
+  return `<span class="develop-card-live">${esc(last ? shortPaths(last.text) : open.status === 'cancel' ? 'Đang dừng' : 'Đang bắt đầu')}</span>`
 }
 
 /** A task waiting on the owner whose last turn failed (session limit, runner died, hub stopped it): the runner hands it back as
@@ -57,19 +57,21 @@ const FAILED = pill('bad', 'Lượt lỗi')
 const DAY = 86_400_000
 const DONE_SHOWN = 8 // "Xong gần đây" lists this many; the rest is one tap away (the all-tasks page)
 
-/** A task that is closed: one compact row (a card per finished task made the board four screens long, DEV-09).
- *  `status`: name the status in the line, for a list that mixes them (the all-tasks page). */
+/** A task that is closed: one muted row of the ledger (a card per finished task made the board four screens long, DEV-09).
+ *  The words after the title are cells (state, repo, age, cost) so a wide lane lines them up in columns; a narrow one runs them on a line under the title.
+ *  `status`: name the status in the first cell, for a list that mixes them (the all-tasks page). */
 function row(v: View, t: Task, status = false) {
   const first = status ? STATUS_LABEL[t.status] : t.status === 'cancelled' ? 'Đã huỷ' : ''
-  return `<li><a class="develop-row" href="/develop/task/${t.id}#latest"><span class="develop-id">#${t.id}</span><strong>${esc(t.title)}</strong>
-    <span class="develop-row-meta">${[first, esc(repoName(t.repo)), esc(ago(t.updated_at, v.now)), t.cost_usd ? usd(t.cost_usd, 2) : ''].filter(Boolean).join(', ')}</span></a></li>`
+  return `<li><a class="develop-row" href="/develop/task/${t.id}#latest"><span class="develop-id measured">#${t.id}</span><strong>${esc(t.title)}</strong>
+    <span class="develop-row-meta"><span class="develop-row-st">${esc(first)}</span><span>${esc(repoName(t.repo))}</span><span>${esc(ago(t.updated_at, v.now))}</span><span class="develop-cost">${t.cost_usd ? usd(t.cost_usd, 2) : ''}</span></span></a></li>`
 }
 
-function card(v: View, t: Task) {
+/** A task that is open: a row with its state on the right (the chip), what Claude said or is doing under the title, and its age. */
+function card(v: View, t: Task, lane = '') {
   const bad = failure(v, t)
   const waits = t.status === 'awaiting' || t.status === 'review'
   const live = t.status === 'discussing' || t.status === 'working' ? liveLine(v, openTurn(v.db, t.id))
-    : bad != null ? `<span class="develop-card-live"><span>${esc(cut(bad, 80))}</span></span>` : ''
+    : bad != null ? `<span class="develop-card-ask">${esc(cut(bad, 80))}</span>` : ''
   const last = messages(v.db, t.id).findLast(m => m.who === 'claude')
   const st = last ? steps(last.text) : []
   // what Claude last said, so the card says what it waits for and not only the title the owner gave it (DEV-15); a task
@@ -80,26 +82,27 @@ function card(v: View, t: Task) {
   const ctx = share != null && share >= CONTEXT_WARN ? pill('warn', `Context ${Math.round(share * 100)}%`) : ''
   const done = st.filter(s => s.done).length
   const late = waits && v.now - t.updated_at > DAY // the same 24 h as the alert on Hôm nay
-  return `<li><a class="tile develop-card" href="/develop/task/${t.id}#latest">
-    <span class="develop-card-top"><span class="develop-card-pills">${pill(TONE[t.status], STATUS_LABEL[t.status])}${bad != null ? FAILED : ''}${ctx}</span><span class="develop-id">#${t.id}</span></span>
-    <strong class="develop-card-title">${esc(t.title)}</strong>${ask}${live}
+  return `<li><a class="develop-card" href="/develop/task/${t.id}#latest">
+    <span class="develop-id measured">#${t.id}</span>
+    <span class="develop-card-body"><strong class="develop-card-title">${esc(t.title)}</strong>${ask}${live}
     ${done ? `<span class="develop-card-steps">${progress(st)}<span>${done}/${st.length} bước</span></span>` : ''}
-    <span class="develop-card-meta"><span class="develop-repo">${esc(repoName(t.repo))}</span>${t.jira_key ? `<span class="tag">${esc(t.jira_key)}</span>` : ''}
-      <span class="develop-age${late ? ' is-late' : ''}"><span>${esc(ago(t.updated_at, v.now))}</span>${t.cost_usd ? `<span class="develop-cost">${usd(t.cost_usd, 2)}</span>` : ''}</span></span></a></li>`
+    <span class="develop-card-meta"><span class="develop-repo">${esc(repoName(t.repo))}</span>${t.jira_key ? `<span class="tag">${esc(t.jira_key)}</span>` : ''}</span></span>
+    <span class="develop-card-side"><span class="develop-card-pills">${STATUS_LABEL[t.status] === lane ? '' : pill(TONE[t.status], STATUS_LABEL[t.status])}${bad != null ? FAILED : ''}${ctx}</span>
+      <span class="develop-card-when"><span class="develop-age${late ? ' is-late' : ''}">${esc(ago(t.updated_at, v.now))}</span>${t.cost_usd ? `<span class="develop-cost">${usd(t.cost_usd, 2)}</span>` : ''}</span></span></a></li>`
 }
 
-/** The lanes. "Claude đang làm" is a lane only while it has work (an empty one took a third of the width); the head says
- *  when Claude is idle. "Xong gần đây" is rows, the first few. */
+/** The queue: lanes are the cells of one seam, in the order of who waits on whom (the owner, then Claude, then what is done). "Claude đang làm" is a lane only
+ *  while it has work (an empty one took a third of the width); the head says when Claude is idle. "Xong gần đây" is rows, the first few. */
 function lanes(v: View) {
   const all = listTasks(v.db)
   const cols = COLUMNS.map(c => ({ c, xs: all.filter(t => c.statuses.includes(t.status)).filter(t => !['done', 'cancelled'].includes(t.status) || v.now - t.updated_at < 14 * DAY) }))
     .filter(x => x.c.tone !== 'run' || x.xs.length)
-  return `<div class="develop-lanes develop-lanes-${cols.length}">${cols.map(({ c, xs }) => {
+  return `<div class="develop-queue"><div class="seam develop-lanes develop-lanes-${cols.length}">${cols.map(({ c, xs }) => {
     const closed = c.tone === 'ok', shown = closed ? xs.slice(0, DONE_SHOWN) : xs
     const more = closed ? `<p class="develop-more"><a href="/develop/all">${xs.length > shown.length ? `Xem tất cả ${all.length} task` : 'Tất cả task, có ô tìm'}</a></p>` : ''
-    return `<div class="develop-lane develop-lane-${c.tone}"><div class="develop-lane-head"><h3>${esc(c.title)}</h3><span class="develop-n">${xs.length}</span><p>${esc(c.note)}</p></div>
-      ${xs.length ? `<ul class="develop-cards${closed ? ' develop-rows' : ''}">${shown.map(t => closed ? row(v, t) : card(v, t)).join('')}</ul>${more}` : `<p class="develop-lane-empty">${esc(c.none)}</p>${more}`}</div>`
-  }).join('')}</div>`
+    return `<div class="develop-lane develop-lane-${c.tone}${xs.length ? '' : ' is-empty'}"><div class="develop-lane-head"><h3>${esc(c.title)}</h3><span class="develop-n">${xs.length}</span><p>${esc(c.note)}</p></div>
+      ${xs.length ? `<ul class="develop-cards${closed ? ' develop-rows' : ''}">${shown.map(t => closed ? row(v, t) : card(v, t, c.title)).join('')}</ul>${more}` : `<p class="develop-lane-empty">${esc(c.none)}</p>${more}`}</div>`
+  }).join('')}</div></div>`
 }
 
 const opt = (value: string, label: string, cur: string | null) => `<option value="${esc(value)}"${(cur ?? '') === value ? ' selected' : ''}>${esc(label)}</option>`
@@ -358,76 +361,106 @@ const usable = (u: Upload) => storable(u.data)
 /** The images of a form, or none when the AI cannot take images. */
 const imagesOf = (req: Req) => ai.features.images ? req.files.filter(f => f.field === 'images') : []
 
+// the form and what follows it are one sheet (a seam), not two panels
 const newPage = (form: string, note = '') =>
-  board(section('Nội dung task', form, note, '', { cls: 'develop-new develop-new-page' }) + howItRuns())
+  board(`<div class="seam develop-new-sheet">${section('Nội dung task', form, note, '', { cls: 'develop-new develop-new-page' })}${howItRuns()}</div>`)
 
 // Scoped styles (docs/ui.md): every selector starts with .develop-, tokens only, mobile first.
 const CSS = String.raw`
-.develop-lanes { grid-column: 1 / -1; display: grid; gap: var(--space-lg); min-width: 0 }
-.develop-lane { display: grid; gap: var(--space-sm); align-content: start; min-width: 0 }
-.develop-lane-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2xs) var(--space-xs); min-width: 0 }
-.develop-lane-head h3 { font-size: var(--text-md) }
-.develop-lane-head p { flex-basis: 100%; color: var(--muted); font-size: var(--text-sm) }
-.develop-n { min-width: 24px; height: 22px; padding: 0 var(--space-xs); border-radius: var(--radius-pill); background: var(--paper-3); color: var(--ink-2);
-  display: inline-grid; place-items: center; font-size: var(--text-xs); font-weight: 600; font-variant-numeric: tabular-nums }
-.develop-cards { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-sm); grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr)) }
-.develop-cards > li { min-width: 0; display: grid }
-.develop-lane-empty { margin: 0; padding: var(--space-md); border-radius: var(--radius-card); box-shadow: inset 0 0 0 1px var(--rule-2); color: var(--muted); font-size: var(--text-sm) }
-/* two lanes (nobody working) or three: the lane that waits for the owner is the widest, its cards side by side when there is room */
-@media (min-width: 48rem) {
-  .develop-lanes { gap: var(--gap) }
-  .develop-lanes-2 { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr) }
-  .develop-lanes-3 { grid-template-columns: repeat(3, minmax(0, 1fr)) }
-  .develop-cards { grid-template-columns: minmax(0, 1fr) }
-  .develop-lanes-2 > .develop-lane:first-child .develop-cards { grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr)) }
+/* The queue shows who waits on whom: the lane that waits on the owner has an amber edge (a person), Claude's own work is plain with its trace in cool,
+   what is done is muted. The lanes are cells of one seam and the tasks are hairline-divided rows: no card in a lane, no lane in a panel. */
+.develop-top { align-items: center }
+.develop-top p { margin: 0; color: var(--ink-2); font-size: var(--text-md) }
+.develop-queue { grid-column: 1 / -1; container-type: inline-size; min-width: 0 }
+.develop-lanes { grid-template-columns: minmax(0, 1fr) }
+.develop-lane { container-type: inline-size; display: grid; gap: var(--space-xs); align-content: start }
+/* the amber edge says someone waits: with nothing in the lane there is no edge */
+.develop-lane-warn:not(.is-empty) { background: color-mix(in oklab, var(--accent) 9%, var(--paper-2)); box-shadow: inset 2px 0 0 var(--accent) }
+/* the sticky composer covers the bottom of the page: a link or button reached by Tab scrolls clear of it (WCAG 2.4.11). A rule on the root, so it names the module's own class */
+html:has(.develop-compose) { scroll-padding-bottom: 12rem }
+/* but not while typing in it: the caret sits inside that 12rem whatever the scroll (the box is sticky), so Chrome scrolled
+   ~100 px down per key to "reveal" it until the page hit the foot, pulling the owner off what they were reading (2026-12-11) */
+html:has(.develop-compose:focus-within) { scroll-padding-bottom: 0 }
+@media (pointer: coarse) { .develop-check { min-height: 44px } }
+/* a wide queue: the owner's lane on the left, Claude's work over what is done on the right (or the two lanes side by side) */
+@container (min-width: 64rem) {
+  .develop-lanes { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) }
+  .develop-lanes-3 > :first-child { grid-row: span 2 }
 }
-.develop-top p { margin: 0 }
-/* finished tasks: rows on one surface, a title line and a small line under it (DEV-09) */
-.develop-cards.develop-rows { grid-template-columns: minmax(0, 1fr); gap: 0; padding: var(--space-3xs) var(--space-2xs); background: var(--paper-2); border: 1px solid var(--rule); border-radius: var(--radius-card); box-shadow: var(--shadow-card) }
-.develop-rows > li + li { border-top: 1px solid var(--rule) }
-.develop-row { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: var(--space-sm); row-gap: var(--space-3xs); align-content: center; min-height: 3.25rem; padding: var(--space-xs) var(--space-sm);
-  border-radius: var(--radius-inner); color: var(--ink); text-decoration: none }
-.develop-row strong { font-weight: 500; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
-.develop-row-meta { grid-column: 2; min-width: 0; color: var(--muted); font-size: var(--text-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-@media (hover: hover) { .develop-row:hover { background: var(--paper-3) } }
-.develop-row:focus-visible { outline-offset: -2px }
-.develop-more { margin: 0; font-size: var(--text-sm) }
+.develop-lane-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-3xs) var(--space-xs); min-width: 0; padding-bottom: var(--space-xs); border-bottom: 1px solid var(--rule-2) }
+.develop-lane-head h3 { font-size: var(--text-md); margin: 0 }
+/* who holds the ball: amber is the owner, cool blue is Claude at work, the finished lane stays quiet */
+.develop-lane-warn .develop-lane-head h3 { color: var(--accent) }
+.develop-lane-run .develop-lane-head h3 { color: var(--cool) }
+.develop-lane-head p { flex: 1 1 12rem; min-width: 0; color: var(--muted); font-size: var(--text-sm) }
+.develop-n { color: var(--muted); font-size: var(--text-sm); font-variant-numeric: tabular-nums }
+.develop-lane-empty { margin: 0; padding: var(--space-xs) 0; color: var(--muted); font-size: var(--text-sm) }
+.develop-more { margin: 0; padding-top: var(--space-xs); border-top: 1px solid var(--rule); font-size: var(--text-sm) }
 .develop-more a { display: inline-flex; align-items: center; min-height: 32px; font-weight: 500 }
 @media (pointer: coarse) { .develop-more a { min-height: 44px } }
+
+.develop-cards { list-style: none; margin: 0; padding: 0; display: grid }
+.develop-cards > li { min-width: 0; border-top: 1px solid var(--rule) }
+.develop-cards > li:first-child { border-top: 0 }
+.develop-card, .develop-row { display: grid; grid-template-columns: 3rem minmax(0, 1fr); column-gap: var(--space-sm); align-items: baseline; color: var(--ink); text-decoration: none }
+.develop-card:focus-visible, .develop-row:focus-visible { outline-offset: -2px }
+@media (hover: hover) { :is(.develop-card, .develop-row):hover :is(.develop-card-title, strong) { text-decoration: underline; text-decoration-color: var(--accent); text-decoration-thickness: 1.5px; text-underline-offset: 3px } }
+.develop-id { color: var(--cool); font-size: var(--text-xs) }
+
+/* a task that is open */
+.develop-card { row-gap: var(--space-xs); padding: var(--space-sm) 0 }
+.develop-card-body { display: grid; gap: var(--space-2xs); min-width: 0; align-content: start }
+.develop-card-title { font-weight: 500; line-height: 1.35; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden }
 /* what Claude last said: two lines under the title */
-.develop-card-ask { color: var(--ink-2); font-size: var(--text-sm); line-height: 1.4; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden }
-.develop-age.is-late { color: var(--warn); font-weight: 600 }
+.develop-card-ask { color: var(--ink-2); font-size: var(--text-sm); line-height: 1.45; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden }
+/* what Claude is doing: a trace, so the mono face and the instrument's colour */
+.develop-card-live { color: var(--cool); font: 400 var(--text-xs)/1.5 var(--mono); overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden }
+.develop-card-live.is-queued { color: var(--muted) }
+.develop-card-steps { display: grid; grid-template-columns: minmax(0, 12rem) auto; justify-content: start; align-items: center; gap: var(--space-sm); font-size: var(--text-xs); color: var(--muted); font-variant-numeric: tabular-nums }
+.develop-card-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2xs) var(--space-xs); font-size: var(--text-sm); color: var(--muted) }
+.develop-repo { font-weight: 500; color: var(--ink-2) }
+.develop-card-side { grid-column: 2; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2xs) var(--space-sm) }
+.develop-card-pills { display: flex; flex-wrap: wrap; gap: var(--space-2xs); min-width: 0 }
+.develop-card-when { display: inline-flex; flex-wrap: wrap; gap: var(--space-2xs) var(--space-sm); font-size: var(--text-sm); white-space: nowrap; font-variant-numeric: tabular-nums }
+.develop-age { color: var(--muted) }
+.develop-age.is-late { color: var(--warn); font-weight: 500 }
+.develop-cost { color: var(--ink-2); font-variant-numeric: tabular-nums }
+@container (min-width: 36rem) {
+  .develop-card { grid-template-columns: 3rem minmax(0, 1fr) 11rem }
+  .develop-card-side { grid-column: 3; grid-row: 1; flex-direction: column; align-items: flex-end; justify-content: flex-start; align-self: start }
+  .develop-card-pills { justify-content: flex-end }
+}
+
+/* a task that is done: one muted row, cells in columns where the lane is wide, a line of words under the title where it is not */
+.develop-row { row-gap: var(--space-3xs); padding: var(--space-xs) 0; color: var(--ink-2); min-height: 3rem }
+.develop-row strong { font-weight: 400; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.develop-row-meta { grid-column: 2; display: flex; flex-wrap: wrap; gap: 0 var(--space-sm); min-width: 0; color: var(--muted); font-size: var(--text-sm) }
+.develop-row-meta > :empty { display: none }
+@container (min-width: 40rem) {
+  .develop-row { grid-template-columns: 3rem minmax(0, 1fr) 5.5rem 6.5rem 5.5rem; align-items: center }
+  .develop-rows:has(.develop-row-st:not(:empty)) .develop-row { grid-template-columns: 3rem minmax(0, 1fr) 5rem 5.5rem 6.5rem 5.5rem }
+  .develop-row-meta { display: contents }
+  .develop-row-meta > :empty { display: block }
+  .develop-rows:not(:has(.develop-row-st:not(:empty))) .develop-row-st { display: none }
+  .develop-row-meta > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+  .develop-row-meta > :last-child { text-align: right }
+}
+
 /* the all-tasks page */
 .develop-search { display: flex; gap: var(--space-xs) }
 .develop-search input { flex: 1 1 auto; min-width: 0 }
-.develop-all { max-width: 64rem }
+.develop-all { max-width: 80rem; container-type: inline-size }
 
-.develop-card { display: flex; flex-direction: column; gap: var(--space-xs); color: var(--ink) }
-.develop-card:focus-visible { border-radius: var(--radius-card) }
-.develop-card-top { display: flex; align-items: center; justify-content: space-between; gap: var(--space-xs) }
-.develop-card-pills { display: flex; flex-wrap: wrap; gap: var(--space-2xs); min-width: 0 }
-.develop-id { color: var(--muted); font-size: var(--text-sm); font-variant-numeric: tabular-nums }
-.develop-card-title { font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden }
-.develop-card-live { display: flex; align-items: baseline; gap: var(--space-xs); font-size: var(--text-sm); color: var(--ink-2); min-width: 0 }
-.develop-card-live > span:last-child { min-width: 0; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden }
-.develop-card-live.is-queued { color: var(--muted) }
-.develop-card-steps { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--space-sm); font-size: var(--text-xs); color: var(--muted); font-variant-numeric: tabular-nums }
-.develop-card-meta { margin-top: auto; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2xs) var(--space-xs); font-size: var(--text-sm); padding-top: var(--space-xs); border-top: 1px solid var(--rule) }
-.develop-repo { font-weight: 500 }
-.develop-age { margin-left: auto; display: inline-flex; gap: var(--space-xs); color: var(--muted); white-space: nowrap }
-.develop-cost { font-variant-numeric: tabular-nums; color: var(--ink-2) }
-
-.develop-bar { appearance: none; -webkit-appearance: none; display: block; width: 100%; height: 6px; border: 0; border-radius: var(--radius-pill); background: var(--paper-3); overflow: hidden; color: var(--accent) }
-.develop-bar::-webkit-progress-bar { background: var(--paper-3); border-radius: var(--radius-pill) }
-.develop-bar::-webkit-progress-value { background: var(--accent); border-radius: var(--radius-pill) }
-.develop-bar::-moz-progress-bar { background: var(--accent); border-radius: var(--radius-pill) }
+.develop-bar { appearance: none; -webkit-appearance: none; display: block; width: 100%; height: 6px; border: 0; border-radius: var(--radius-xs); background: var(--paper-3); overflow: hidden; color: var(--cool) }
+.develop-bar::-webkit-progress-bar { background: var(--paper-3); border-radius: var(--radius-xs) }
+.develop-bar::-webkit-progress-value { background: var(--cool); border-radius: var(--radius-xs) }
+.develop-bar::-moz-progress-bar { background: var(--cool); border-radius: var(--radius-xs) }
 .develop-card .develop-bar, .develop-card .develop-bar::-webkit-progress-bar { background: var(--rule) }
 
-/* the new-task form: stacked; two columns once its panel is wide enough */
+/* the new-task page: the form and what follows it are one sheet; side by side from 60rem */
 .develop-new { container-type: inline-size }
-@media (min-width: 48rem) { .develop-new-page, .develop-how-panel { grid-column: 1 / -1 } }
-@media (min-width: 80rem) { .develop-how-panel { grid-column: auto } .develop-new-page { grid-column: span 2 } }
-@media (min-width: 120rem) { .develop-new-page { grid-column: span 3 } }
+.develop-new-sheet { grid-column: 1 / -1; grid-template-columns: minmax(0, 1fr) }
+@media (min-width: 60rem) { .develop-new-sheet { grid-template-columns: minmax(0, 1fr) minmax(18rem, 24rem) } }
 .develop-form { gap: var(--space-md) }
 .develop-form > label, .develop-f-repo { display: grid; gap: var(--space-xs); min-width: 0 }
 .develop-f-repo { border: 0; margin: 0; padding: 0 }
@@ -435,10 +468,11 @@ const CSS = String.raw`
 .develop-chips { display: flex; flex-wrap: wrap; gap: var(--space-xs) }
 .develop-chip { position: relative; display: inline-flex }
 .develop-chip input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer }
-.develop-chip span { display: inline-flex; align-items: center; min-height: 40px; padding: 0 var(--space-md); border-radius: var(--radius-pill); box-shadow: inset 0 0 0 1.5px var(--rule-2);
-  font-size: var(--text-sm); font-weight: 500; color: var(--ink-2); white-space: nowrap; transition: background-color var(--dur-micro) var(--ease-out), box-shadow var(--dur-micro) var(--ease-out) }
+/* the repo is a choice, not a status: an outline control, the chosen one amber (the owner's own pick) */
+.develop-chip span { display: inline-flex; align-items: center; min-height: var(--control-h); padding: 0 var(--space-md); border-radius: var(--radius-inner); box-shadow: inset 0 0 0 1px var(--control);
+  font-size: var(--text-sm); font-weight: 500; color: var(--ink-2); white-space: nowrap; transition: background-color var(--dur-micro) var(--ease-out) }
 @media (hover: hover) { .develop-chip:hover span { background: var(--paper-3) } }
-.develop-chip input:checked + span { background: var(--accent-soft); color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--accent); font-weight: 600 }
+.develop-chip input:checked + span { background: var(--accent-soft); color: var(--ink); box-shadow: inset 0 0 0 1px var(--accent) }
 .develop-chip input:focus-visible + span { outline: 2px solid var(--focus); outline-offset: 2px }
 @media (pointer: coarse) { .develop-chip span { min-height: 44px } }
 .develop-f-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-md) }
@@ -453,10 +487,10 @@ const CSS = String.raw`
 .develop-mode-fields > label:not(.develop-check) { display: grid; gap: var(--space-xs); min-width: 0 }
 .develop-mode-fields > .develop-check { grid-column: 1 / -1 }
 /* images: a file picker (camera or gallery on a phone), thumbnails under the message that open the stored copy */
-.develop-attach, .develop-f-images { display: grid; gap: var(--space-xs); min-width: 0 }
-.develop-attach input, .develop-f-images input { font: inherit; font-size: var(--text-sm); color: var(--ink-2); max-width: 100% }
+.develop-f-images { display: grid; gap: var(--space-xs); min-width: 0 }
+.develop-f-images input { font: inherit; font-size: var(--text-sm); color: var(--ink-2); max-width: 100% }
 /* the browser's own "Choose files" button, drawn like the hub's ghost button */
-.develop-f-images input::file-selector-button { font: inherit; font-weight: 600; min-height: 36px; margin-right: var(--space-sm); padding: 0 var(--space-md); border: 0; border-radius: var(--radius-inner);
+.develop-f-images input::file-selector-button { font: inherit; font-weight: 500; min-height: 36px; margin-right: var(--space-sm); padding: 0 var(--space-md); border: 0; border-radius: var(--radius-inner);
   background: var(--raised); color: var(--ink); box-shadow: inset 0 0 0 1px var(--control); cursor: pointer }
 @media (pointer: coarse) { .develop-f-images input::file-selector-button { min-height: 44px } }
 .develop-imgs { display: flex; flex-wrap: wrap; gap: var(--space-2xs); margin-top: var(--space-xs) }
@@ -465,7 +499,7 @@ const CSS = String.raw`
 .develop-paste { display: grid; gap: var(--space-2xs) }
 .develop-paste .develop-imgs[hidden] { display: none }
 .develop-paste .develop-imgs { margin-top: 0 }
-.develop-paste-img { min-height: 0; padding: 0; background: none; border-radius: var(--radius-inner) }
+.develop-paste-img { min-height: 0; padding: 0; background: none; border: 0; border-radius: var(--radius-inner) }
 @media (hover: hover) { .develop-paste-img:hover { background: none; opacity: 0.8 } }
 .develop-paste-img img { width: 4.5rem; height: 4.5rem }
 @container (min-width: 40rem) {
@@ -475,17 +509,17 @@ const CSS = String.raw`
   .develop-f-body { grid-area: body; grid-template-rows: auto minmax(7rem, 1fr) }
   .develop-f-body textarea { height: 100% }
 }
+/* what follows a new task: three steps, numbered in the mono face */
 .develop-how { list-style: none; margin: 0; padding: 0; display: grid; counter-reset: develop-how }
-.develop-how > li { counter-increment: develop-how; display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: var(--space-sm); row-gap: var(--space-3xs);
+.develop-how > li { counter-increment: develop-how; display: grid; grid-template-columns: 1.5rem minmax(0, 1fr); column-gap: var(--space-xs); row-gap: var(--space-3xs);
   padding: var(--space-sm) 0; border-top: 1px solid var(--rule); font-size: var(--text-sm) }
 .develop-how > li:first-child { border-top: 0; padding-top: 0 }
-.develop-how > li::before { content: counter(develop-how); grid-row: span 2; width: 28px; height: 28px; border-radius: 50%; background: var(--paper-3); color: var(--ink);
-  display: grid; place-items: center; font-weight: 600; font-variant-numeric: tabular-nums }
-.develop-how b { font-size: var(--text-md) }
+.develop-how > li::before { content: counter(develop-how); grid-row: span 2; color: var(--muted); font: 500 var(--text-sm)/1.6 var(--mono) }
+.develop-how b { font-size: var(--text-md); font-weight: 500 }
 .develop-how > li > span { color: var(--ink-2) }
 
-/* the task page. A phone: a column with the status line first (it sticks under the top bar), then the steps line, the live turn,
-   the thread with the composer last. 40rem: one grid column. 48rem: two. 60rem: main and side columns, the side one sticky */
+/* the task page: the conversation, and its state beside it. A phone: a column with the status line first (it sticks under the top bar), then the steps line,
+   the live turn, the thread with the composer last. 40rem: one grid column. 48rem: two. 60rem: main and side columns, the side one sticky */
 .develop-task { grid-column: 1 / -1; display: flex; flex-direction: column; gap: var(--gap); min-width: 0 }
 .develop-task-main, .develop-task-side { display: contents }
 .develop-sum { order: 1 } .develop-steps { order: 2 } .develop-live { order: 3 } .develop-thread { order: 4 }
@@ -498,12 +532,15 @@ const CSS = String.raw`
 @media (min-width: 60rem) {
   .develop-task { grid-template-columns: minmax(0, 1fr) minmax(20rem, 24rem) }
   .develop-task-main, .develop-task-side { display: grid; gap: var(--gap); align-content: start; min-width: 0 }
-  /* the status and steps stay in view while the thread scrolls (owner 2026-11-10), under the top bar; taller than the
-     screen, the column scrolls on its own */
-  .develop-task-side { position: sticky; top: calc(var(--bar-h) + env(safe-area-inset-top) + var(--space-md)); max-height: calc(100dvh - var(--bar-h) - env(safe-area-inset-top) - 2 * var(--space-md));
-    overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin }
+  /* the state is one surface beside the talk: status over steps, a hairline between (not two panels). It stays in view while the thread scrolls
+     (owner 2026-11-10), under the top bar; taller than the screen, the column scrolls on its own */
+  .develop-task-side { gap: 0; background: var(--paper-2); border: 1px solid var(--rule); border-radius: var(--radius-card); position: sticky; top: calc(var(--bar-h) + env(safe-area-inset-top) + var(--space-md));
+    max-height: calc(100dvh - var(--bar-h) - env(safe-area-inset-top) - 2 * var(--space-md)); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin }
+  .develop-task-side > section { background: none; border: 0; border-radius: 0 }
+  .develop-task-side > section + section { border-top: 1px solid var(--rule) }
 }
-@media (min-width: 120rem) { .develop-task { grid-template-columns: minmax(0, 1fr) 28rem } }
+/* a wide screen: the talk keeps the width it is read at, the state 28rem beside it, both from the left edge (a thread centred in a 2000px panel only looked empty) */
+@media (min-width: 100rem) { .develop-task { grid-template-columns: minmax(0, 64rem) 28rem; justify-content: start } }
 
 /* Trạng thái and Các bước: one line on a phone that opens on a tap; whole panels from 60rem (the summary is then only the heading) */
 .develop-fold > summary { min-height: 44px; align-items: center; color: var(--ink) }
@@ -524,66 +561,78 @@ const CSS = String.raw`
   .develop-fold::details-content { content-visibility: visible }
 } }
 
-.develop-live { box-shadow: inset 0 0 0 1.5px var(--accent) }
-.develop-live.is-queued { box-shadow: inset 0 0 0 1.5px var(--rule-2) }
+/* Claude at work: the trace, with the instrument's colour on its edge (amber is for the owner), plain grey while it waits for the runner */
+.develop-live { box-shadow: inset 2px 0 0 var(--cool) }
+.develop-live.is-queued { box-shadow: inset 2px 0 0 var(--rule-2) }
 .develop-live .panel-head { align-items: center }
-.develop-live .panel-head h2 { display: inline-flex; align-items: center; gap: var(--space-xs) }
 .develop-live .panel-head .act form { display: block }
 .develop-acts { list-style: none; margin: 0; padding: 0; display: grid; font-size: var(--text-sm) }
 .develop-acts > li { display: grid; grid-template-columns: 3.25rem minmax(0, 1fr); gap: var(--space-sm); padding: var(--space-xs) 0; border-top: 1px solid var(--rule); color: var(--ink-2) }
 .develop-acts > li:first-child { border-top: 0; padding-top: 0 }
-.develop-acts-now > li:last-child { color: var(--ink); font-weight: 600 }
+.develop-acts-now > li:last-child { color: var(--ink); font-weight: 500 }
 .develop-acts-more { margin-bottom: var(--space-xs) }
 .develop-acts-more > summary { min-height: 32px; margin: 0 }
 .develop-acts-more[open] > summary { margin-bottom: var(--space-xs) }
-.develop-acts time { color: var(--muted); font-variant-numeric: tabular-nums; font-weight: 400 }
+.develop-acts time { color: var(--muted); font-family: var(--mono); font-size: var(--text-xs); line-height: 1.6; font-weight: 400 }
 .develop-acts span { font-family: var(--mono); font-size: var(--text-xs); line-height: 1.6; overflow-wrap: anywhere }
 
-/* a thread is read in a column: on a very wide screen it stays 60rem and centred, so the owner's bubble is not 1000 px from Claude's (S11) */
-.develop-msgs, .develop-compose-box, .develop-compose-err, .develop-compose-note, div.develop-compose-off { max-width: 60rem; margin-inline: auto; width: 100% }
-.develop-msgs { display: grid; gap: var(--space-sm); min-width: 0 }
-.develop-msgs .msg { min-width: 0; max-width: min(75ch, 92%) }
-.develop-msgs .msg:not(.me) { justify-self: start }
-.develop-msgs .who { display: flex; gap: var(--space-xs); align-items: baseline }
+/* The thread is a transcript, not bubbles: one surface, entries divided by hairlines, who and when in a column of their own where there is room.
+   The owner's entries have an amber edge (amber is a person). A thread is read in a column: on a very wide screen it stays 60rem and centred (S11) */
+.develop-msgs, .develop-typing, .develop-compose-box, .develop-compose-err, .develop-compose-note, div.develop-compose-off { max-width: 60rem; margin-inline: auto; width: 100% }
+.develop-msgs { display: grid; min-width: 0 }
+.develop-msgs .msg, .develop-typing { display: grid; row-gap: var(--space-2xs); min-width: 0; max-width: none; margin: 0; padding: var(--space-md) var(--space-sm); justify-self: stretch;
+  background: none; border: 0; border-top: 1px solid var(--rule); border-radius: 0 }
+.develop-msgs > .msg:first-child { border-top: 0 }
+.develop-msgs .msg.me { box-shadow: inset 2px 0 0 var(--accent) }
+.develop-msgs .who, .develop-typing .who { display: flex; flex-wrap: wrap; gap: var(--space-2xs) var(--space-xs); align-items: baseline; margin: 0 }
+.develop-msgs .who > span:first-child, .develop-typing .who > span:first-child { color: var(--ink); font-size: var(--text-sm) }
+.develop-msgs .msg.me .who > span:first-child { color: var(--accent) }
 .develop-msgs .who time { font-weight: 400 }
-.develop-sys { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-xs); font-size: var(--text-xs); color: var(--muted); padding: var(--space-2xs) 0 }
-.develop-sys-who { font-weight: 600 }
+.develop-msgs .md pre, .develop-msgs .md :not(pre) > code { background: var(--paper-3) }
+.develop-sys { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-xs); font-size: var(--text-xs); color: var(--muted); padding: var(--space-xs) var(--space-sm) }
+.develop-sys-who { font-weight: 500 }
 .develop-sys p { flex-basis: 100%; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink-2); font-size: var(--text-sm) }
 .develop-sys .develop-sys-pre { font-family: var(--mono); font-size: var(--text-xs); line-height: 1.6 }
+@media (min-width: 48rem) {
+  .develop-msgs .msg, .develop-typing { grid-template-columns: 9rem minmax(0, 75ch); column-gap: var(--space-lg) }
+  .develop-msgs .who, .develop-typing .who { grid-column: 1; grid-row: 1 / span 4; flex-direction: column; align-items: flex-start; align-content: start }
+  .develop-msgs .msg > :not(.who), .develop-typing > :not(.who) { grid-column: 2 }
+  .develop-sys { display: grid; grid-template-columns: 9rem minmax(0, 75ch); column-gap: var(--space-lg); row-gap: 0 }
+  .develop-sys p { grid-column: 2; grid-row: 1 / span 2 }
+}
 /* the composer (owner 2026-11-09): stays at the foot of the screen while the thread scrolls (above the dock on a phone),
-   on the panel's own colour so the messages pass under it; one rounded box holds the text, the images and a button bar */
+   on the panel's own colour so the messages pass under it; one field holds the text, the images and a button bar */
 .develop-thread { --pad: var(--space-md); position: relative }
 @media (min-width: 40rem) { .develop-thread { --pad: var(--space-lg) } }
 .develop-compose { position: sticky; bottom: calc(var(--dock-h) + env(safe-area-inset-bottom)); z-index: 5; display: block;
   margin: 0 calc(-1 * var(--pad)); padding: var(--space-sm) max(var(--pad), var(--space-sm)); background: var(--paper-2); box-shadow: 0 -1px 0 var(--rule) }
 @media (min-width: 40rem) { .develop-compose { bottom: 0; padding-bottom: max(var(--space-sm), env(safe-area-inset-bottom)) } }
-/* a phone: the thread runs edge to edge (the bubbles had 264 px of text), and the keyboard takes the dock's place while typing */
+/* a phone: the thread runs edge to edge (the entries had 264 px of text), and the keyboard takes the dock's place while typing */
 @media (max-width: 39.99rem) {
   .develop-thread { --pad: var(--space-2xs); padding-inline: var(--pad); margin-inline: calc(-1 * var(--gutter)); border-inline: 0; border-radius: 0 }
   .develop-thread > .panel-head { padding-inline: var(--space-sm) }
-  .develop-msgs .msg { max-width: 100%; padding: var(--space-sm) }
   .develop-msgs .md pre { white-space: pre-wrap; overflow-wrap: anywhere }
   body:has(.develop-compose textarea:focus) .dock { display: none }
   body:has(.develop-compose textarea:focus) .develop-compose { bottom: 0 }
 }
 /* on the box, not the form: the "new messages" button sits above the form and must not be clipped */
 @media (max-width: 39.99rem) { .develop-compose-box { max-height: calc(100dvh - var(--bar-h) - var(--dock-h) - 2 * var(--space-sm) - env(safe-area-inset-top) - env(safe-area-inset-bottom)); overflow-y: auto } }
-.develop-compose-box { display: grid; background: var(--raised); border-radius: var(--radius-card); box-shadow: inset 0 0 0 1px var(--rule-2), var(--shadow-card);
-  transition: box-shadow var(--dur-short) var(--ease-out) }
-.develop-compose-box:focus-within { box-shadow: inset 0 0 0 1.5px var(--accent), 0 0 0 4px color-mix(in oklab, var(--accent) 16%, transparent) }
+/* the box is a field: the deepest ground in a 1px control line, its focus an outline that appears at once */
+.develop-compose-box { display: grid; background: var(--paper-3); border: 1px solid var(--control); border-radius: var(--radius-inner) }
+.develop-compose-box:has(textarea:focus-visible) { outline: 2px solid var(--focus); outline-offset: 1px }
 .develop-compose-box textarea { field-sizing: content; min-height: calc(2lh + 2 * var(--space-sm)); max-height: 40vh; resize: none; overflow-y: auto;
-  background: transparent; box-shadow: none; border-radius: var(--radius-card) var(--radius-card) 0 0; padding: var(--space-sm) var(--space-md) var(--space-2xs) }
-/* the box's ring is the focus mark for the text */
-.develop-compose-box textarea:focus-visible { outline-color: transparent; box-shadow: none }
+  background: transparent; border: 0; border-radius: var(--radius-inner) var(--radius-inner) 0 0; padding: var(--space-sm) var(--space-md) var(--space-2xs) }
+/* the box's outline is the focus mark for the text */
+.develop-compose-box textarea:focus-visible { outline: none }
 /* "/" suggestions: above the text, inside the box, so the box grows upwards from its place at the foot */
 .develop-cmds { list-style: none; margin: 0; padding: var(--space-2xs); display: grid; max-height: min(40vh, 24rem); overflow-y: auto; overscroll-behavior: contain; border-bottom: 1px solid var(--rule) }
 .develop-cmds[hidden] { display: none }
 .develop-sr { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
 .develop-cmds > li { display: grid; gap: var(--space-3xs); min-height: 44px; align-content: center; padding: var(--space-xs) var(--space-sm); border-radius: var(--radius-inner); cursor: pointer; min-width: 0 }
 .develop-cmds > li[aria-selected="true"] { background: var(--accent-soft) }
-@media (hover: hover) { .develop-cmds > li:hover { background: var(--paper-3) } }
+@media (hover: hover) { .develop-cmds > li:hover { background: var(--paper-2) } }
 .develop-cmd-name { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-xs); min-width: 0 }
-.develop-cmd-name b { font-family: var(--mono); font-weight: 600; overflow-wrap: anywhere }
+.develop-cmd-name b { font-family: var(--mono); font-weight: 500; overflow-wrap: anywhere }
 .develop-cmd-hint { color: var(--muted); font-size: var(--text-xs); overflow-wrap: anywhere }
 .develop-cmd-desc { color: var(--ink-2); font-size: var(--text-sm); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden }
 @media (hover: hover) { .develop-compose-box textarea:hover { background: transparent } }
@@ -591,12 +640,12 @@ const CSS = String.raw`
 .develop-compose-preview .develop-paste:has(.develop-imgs:not([hidden]), .develop-hint:not(:empty)) { padding-top: var(--space-sm) }
 .develop-compose-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2xs) var(--space-xs); padding: var(--space-2xs) var(--space-xs) var(--space-xs) }
 .develop-attach-btn { position: relative; display: inline-flex; align-items: center; gap: var(--space-2xs); min-height: 36px; padding: 0 var(--space-sm) 0 var(--space-xs);
-  border-radius: var(--radius-pill); color: var(--ink-2); cursor: pointer; transition: background-color var(--dur-micro) var(--ease-out), color var(--dur-micro) var(--ease-out) }
+  border-radius: var(--radius-inner); color: var(--ink-2); cursor: pointer; transition: background-color var(--dur-micro) var(--ease-out), color var(--dur-micro) var(--ease-out) }
 .develop-attach-btn svg { width: 20px; height: 20px; flex-shrink: 0 }
 .develop-attach-btn input { position: absolute; width: 1px; height: 1px; padding: 0; opacity: 0; overflow: hidden; clip-path: inset(50%) }
 .develop-attach-btn:focus-within { outline: 2px solid var(--focus); outline-offset: 1px }
-@media (hover: hover) { .develop-attach-btn:hover { background: var(--paper-3); color: var(--ink) } }
-.develop-compose .develop-mode > summary { min-height: 36px; margin: 0; padding: 0 var(--space-sm) 0 var(--space-2xs); border-radius: var(--radius-pill);
+@media (hover: hover) { .develop-attach-btn:hover { background: var(--paper-2); color: var(--ink) } }
+.develop-compose .develop-mode > summary { min-height: 36px; margin: 0; padding: 0 var(--space-sm) 0 var(--space-2xs); border-radius: var(--radius-inner);
   transition: background-color var(--dur-micro) var(--ease-out) }
 .develop-compose .develop-mode { flex: 1 1 0; min-width: 0 }
 .develop-compose .develop-mode > summary { max-width: 100%; gap: var(--space-2xs) }
@@ -606,7 +655,7 @@ const CSS = String.raw`
 .develop-mode-icon { display: none }
 .develop-compose .develop-mode-icon { display: inline-flex; flex-shrink: 0 } .develop-compose .develop-mode-icon svg { width: 20px; height: 20px }
 .develop-compose .develop-mode-k { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
-@media (hover: hover) { .develop-compose .develop-mode > summary:hover { background: var(--paper-3) } }
+@media (hover: hover) { .develop-compose .develop-mode > summary:hover { background: var(--paper-2) } }
 /* open, the run mode takes a row of its own above the bar's buttons */
 .develop-compose .develop-mode[open] { order: -1; flex-basis: 100%; padding: var(--space-2xs) var(--space-2xs) var(--space-sm); border-bottom: 1px solid var(--rule) }
 .develop-compose .develop-mode[open] > summary { margin-bottom: var(--space-xs) }
@@ -616,14 +665,17 @@ const CSS = String.raw`
 .develop-compose-btns:has(.develop-confirm[open]) { flex-basis: 100% }
 .develop-compose-btns > button, .develop-confirm > summary { min-height: 40px; padding: 0 var(--space-md) 0 var(--space-sm) }
 .develop-compose-btns svg { width: 18px; height: 18px; flex-shrink: 0 }
+/* while "Duyệt và làm" is open, its button is the one primary: Send steps back to an outline */
+.develop-compose-btns:has(.develop-confirm[open]) > button[value="discuss"] { background: var(--paper-2); color: var(--ink); border-color: var(--rule-2) }
 /* "Duyệt và làm" lets Claude edit files: a plain details beside Send, whose open part says what will happen and holds the real button */
 .develop-confirm { min-width: 0 }
-.develop-confirm > summary { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-xs); font-size: var(--text-sm); font-weight: 600; color: var(--ink);
-  background: var(--raised); box-shadow: inset 0 0 0 1px var(--control), var(--shadow-card); border-radius: var(--radius-inner); white-space: nowrap }
+.develop-confirm > summary { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-xs); font-size: var(--text-sm); font-weight: 500; color: var(--ink);
+  background: var(--paper-2); box-shadow: inset 0 0 0 1px var(--rule-2); border-radius: var(--radius-inner); white-space: nowrap }
 .develop-confirm > summary::before { display: none }
-@media (hover: hover) { .develop-confirm > summary:hover { background: var(--paper-3) } }
+@media (hover: hover) { .develop-confirm > summary:hover { background: var(--paper) } }
 .develop-confirm[open] { flex-basis: 100% }
-.develop-confirm-body { display: grid; gap: var(--space-sm); justify-items: start; padding: var(--space-sm) var(--space-md); border-radius: var(--radius-inner); background: var(--warn-bg) }
+/* the decision waits on the owner: an amber edge, no fill */
+.develop-confirm-body { display: grid; gap: var(--space-sm); justify-items: start; padding: var(--space-xs) var(--space-md); box-shadow: inset 2px 0 0 var(--accent) }
 .develop-confirm-body p { margin: 0; font-size: var(--text-sm); color: var(--ink) }
 /* a phone: images and the run mode on one row, the buttons on the next, half and half */
 @media (max-width: 39.99rem) {
@@ -645,19 +697,18 @@ const CSS = String.raw`
 .develop-compose.is-sending .develop-compose-box { opacity: 0.7 }
 .develop-compose-err { color: var(--bad); font-size: var(--text-sm); padding: var(--space-2xs) var(--space-xs) 0 }
 .develop-compose-err:empty { padding: 0 }
-/* "new messages below": rides on top of the sticky box while the owner reads further up */
+/* "new messages below": rides on top of the sticky box while the owner reads further up; an outline button, the composer's Send is the one primary */
 .develop-newmsg { position: absolute; left: 50%; top: 0; transform: translate(-50%, calc(-100% - var(--space-xs))); min-height: 36px; padding: 0 var(--space-md);
-  box-shadow: var(--shadow-raised) }
+  background: var(--paper-2); color: var(--ink); border-color: var(--rule-2); box-shadow: var(--shadow-raised) }
 /* Claude at work, at the foot of the thread */
-.develop-typing { justify-self: start; max-width: min(75ch, 92%); min-width: 0 }
 .develop-typing p { display: flex; align-items: center; gap: var(--space-sm); margin: 0; color: var(--ink-2); min-width: 0 }
-.develop-typing .who { display: flex; align-items: center; gap: var(--space-sm) }
+.develop-typing .who { align-items: center }
 .develop-typing-stop { margin-left: auto }
 .develop-typing-stop button { min-height: 28px; padding: 0 var(--space-sm); font-size: var(--text-xs) }
 .develop-typing p > span:last-child { font-size: var(--text-sm); overflow-wrap: anywhere; min-width: 0 }
-.develop-typing .develop-typing-act { font-family: var(--mono); font-size: var(--text-xs) }
-.develop-dots { display: inline-flex; gap: 4px; flex-shrink: 0 }
-.develop-dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); animation: develop-dot 1.2s ease-in-out infinite }
+.develop-typing .develop-typing-act { font-family: var(--mono); font-size: var(--text-xs); color: var(--cool) }
+.develop-dots { display: inline-flex; gap: var(--space-2xs); flex-shrink: 0 }
+.develop-dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--cool); animation: develop-dot 1.2s ease-in-out infinite }
 /* chat.js: the poll cannot reach the hub, so the dots stop (the words say why) */
 .develop-typing.is-lost .develop-dots i { animation: none; opacity: 0.3 }
 .develop-dots i:nth-child(2) { animation-delay: 0.15s } .develop-dots i:nth-child(3) { animation-delay: 0.3s }
@@ -665,33 +716,23 @@ const CSS = String.raw`
 @media (prefers-reduced-motion: reduce) { .develop-dots i { animation: none; opacity: 0.6 } }
 /* copy a reply (added by chat.js) */
 .develop-copy { margin-left: auto; min-height: 28px; padding: 0 var(--space-sm); font-size: var(--text-xs); font-weight: 500; background: transparent; color: var(--muted);
-  box-shadow: inset 0 0 0 1px var(--rule-2) }
-@media (hover: hover) { .develop-copy:hover { background: var(--paper-3); color: var(--ink) } }
+  border-color: var(--rule-2) }
+@media (min-width: 48rem) { .develop-copy { margin: var(--space-2xs) 0 0 } }
+@media (hover: hover) { .develop-copy:hover { background: var(--paper-3); color: var(--ink); border-color: var(--muted) } }
 .develop-compose-off { padding-top: var(--space-sm); border-top: 1px solid var(--rule) }
 div.develop-compose-off { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs) var(--space-md) }
 div.develop-compose-off p { margin: 0 }
 @media print { .develop-compose, .develop-compose-note, .develop-skip, .develop-newmsg { display: none } }
-.develop-skip { position: absolute; left: var(--space-md); top: var(--space-xs); z-index: 6; padding: var(--space-xs) var(--space-md); border-radius: var(--radius-inner); background: var(--accent-fill); color: var(--accent-ink); font-weight: 600 }
+.develop-skip { position: absolute; left: var(--space-md); top: var(--space-xs); z-index: 6; padding: var(--space-xs) var(--space-md); border-radius: var(--radius-inner); background: var(--accent-fill); color: var(--accent-ink); font-weight: 500 }
 .develop-skip:not(:focus) { width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
-/* the sender's label sits on the accent tint: muted grey was 4.39:1 there in dark mode (DEV-17) */
-.develop-msgs .msg.me .who { color: var(--ink-2) }
-/* the table runs to the bubble's edges (its padding is the bubble's) */
-.develop-msgs .md .scroll { margin-inline: calc(-1 * var(--space-md)); padding-inline: var(--space-md) }
-@media (max-width: 39.99rem) { .develop-msgs .md .scroll { margin-inline: calc(-1 * var(--space-sm)); padding-inline: var(--space-sm) } }
-/* a wide table in a reply scrolls sideways: a shade at the edge that still has columns says so (DEV-05) */
-.develop-msgs .md .scroll { background:
-  linear-gradient(to right, var(--paper-3) 30%, transparent) left / 2rem 100% local no-repeat,
-  linear-gradient(to left, var(--paper-3) 30%, transparent) right / 2rem 100% local no-repeat,
-  radial-gradient(farthest-side at 0 50%, color-mix(in oklab, var(--ink) 22%, transparent), transparent) left / 0.6rem 100% scroll no-repeat,
-  radial-gradient(farthest-side at 100% 50%, color-mix(in oklab, var(--ink) 22%, transparent), transparent) right / 0.6rem 100% scroll no-repeat }
+/* a table in a reply runs the width of the entry and scrolls sideways when it is wider: a thin bar says so (the shade of DEV-05 was a gradient) */
+.develop-msgs .md .scroll { margin-inline: 0; padding-inline: 0; scrollbar-width: thin; scrollbar-color: var(--rule-2) transparent }
 /* #latest, and any message chat.js scrolls to: html's scroll-padding-top already clears the top bar (core/style.ts); on a phone the sticky status line is under it too */
 .develop-msgs > :is(#latest, .msg) { scroll-margin-top: var(--space-xs) }
 @media (max-width: 39.99rem) { .develop-msgs > :is(#latest, .msg) { scroll-margin-top: calc(3.5rem + var(--space-xs)) } }
-.develop-rules { margin: 0; padding: 0 0 0 var(--space-md); display: grid; gap: var(--space-2xs); color: var(--muted); font-size: var(--text-sm) }
-.develop-rules b { color: var(--ink-2); font-weight: 600 }
 
+/* the state beside the talk */
 .develop-sum-top { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs) var(--space-sm) }
-.develop-sum-top .pill { font-size: var(--text-sm); padding: var(--space-xs) var(--space-sm) }
 .develop-figs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) }
 .develop-figs > div { display: grid; gap: var(--space-3xs); min-width: 0 }
 .develop-figs > div + div { border-left: 1px solid var(--rule); padding-left: var(--space-md) }
@@ -704,7 +745,7 @@ div.develop-compose-off p { margin: 0 }
 .develop-status-form { padding-top: var(--space-sm); border-top: 1px solid var(--rule) }
 .develop-ctx { display: grid; gap: var(--space-xs); padding-top: var(--space-sm); border-top: 1px solid var(--rule); min-width: 0 }
 .develop-ctx-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs) var(--space-sm) }
-.develop-ctx-n { font-variant-numeric: tabular-nums; font-weight: 600 }
+.develop-ctx-n { font-variant-numeric: tabular-nums; font-weight: 500 }
 .develop-ctx-form { margin-left: auto }
 .develop-ctx .develop-hint { margin: 0 }
 .develop-sum .usage-line { padding-top: var(--space-sm); border-top: 1px solid var(--rule) } /* the account's usage under the context, plan §15 */
@@ -715,14 +756,19 @@ div.develop-compose-off p { margin: 0 }
 .develop-checks { list-style: none; margin: 0; padding: 0; display: grid }
 .develop-checks > li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-sm); align-items: start; padding: var(--space-xs) 0; border-top: 1px solid var(--rule); overflow-wrap: anywhere }
 .develop-checks > li:first-child { border-top: 0 }
-.develop-box { position: relative; width: 18px; height: 18px; margin-top: var(--space-3xs); border-radius: 5px; box-shadow: inset 0 0 0 1.5px var(--rule-2); flex-shrink: 0 }
+.develop-box { position: relative; width: 18px; height: 18px; margin-top: var(--space-3xs); border-radius: var(--radius-xs); box-shadow: inset 0 0 0 1px var(--control); flex-shrink: 0 }
 /* a long step: two lines, the whole of it on a tap (a plain details, no script) */
 .develop-step > summary { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; min-height: 0; font: inherit; color: inherit }
 .develop-step > summary::before { display: none }
 .develop-step[open] > summary { display: block; margin-bottom: 0 }
 .develop-check-done { color: var(--muted) }
-.develop-check-done .develop-box { background: var(--accent); box-shadow: none }
-.develop-check-done .develop-box::after { content: ""; position: absolute; left: 6px; top: 2.5px; width: 5px; height: 10px; border: solid var(--accent-ink); border-width: 0 2px 2px 0; transform: rotate(45deg) }
+.develop-check-done .develop-box { background: var(--good); box-shadow: none }
+.develop-check-done .develop-box::after { content: ""; position: absolute; left: 6px; top: 2.5px; width: 5px; height: 10px; border: solid var(--paper-2); border-width: 0 2px 2px 0; transform: rotate(45deg) }
+/* Windows high contrast: a box-shadow edge is dropped, so the edges that say who waits on whom become borders */
+@media (forced-colors: active) {
+  .develop-lane-warn:not(.is-empty), .develop-msgs .msg.me, .develop-confirm-body, .develop-live { box-shadow: none; border-left: 2px solid Highlight }
+  .develop-box { border: 1px solid ButtonText }
+}
 /* touch sizes, last: a rule above with the same specificity would win over a block placed before it */
 @media (pointer: coarse) { .develop-copy, .develop-typing-stop button, .develop-acts-more > summary { min-height: 44px } }
 `

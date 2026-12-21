@@ -13,6 +13,7 @@ import { ago, cut, esc, pill, section, unsetNote } from '../../core/html.ts'
 import { log } from '../../core/log.ts'
 import type { Module } from '../../core/types.ts'
 import { hasProfile, initBridge, markSeen, PROFILES, type Profile } from '../../lib/bridge.ts'
+import { ledger, ledgerCss, needsYou } from '../ledger.ts'
 
 export const BRIDGE_PORT = 8788
 export const EXTENSION_DIR = join(DATA, 'extension')
@@ -82,15 +83,19 @@ export const bridge: Module = {
   init: initBridge,
   start: startServer,
 
-  css: String.raw`
+  // a profile is a row: name, its state, then its last contact, version and jobs on one line; a box only while one is silent (modules/ledger.ts)
+  css: ledgerCss('bridge-panel') + String.raw`
 @media (min-width: 48rem) and (max-width: 79.99rem) { .bridge-panel { grid-column: 1 / -1 } }
 .bridge-body { container: bridge / inline-size; display: grid; gap: var(--space-sm); min-width: 0 }
 .bridge-profiles { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-md) }
 .bridge-profiles > li { display: grid; gap: var(--space-xs); align-content: start; min-width: 0 }
 .bridge-profiles > li + li { border-top: 1px solid var(--rule); padding-top: var(--space-md) }
 .bridge-who { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2xs) var(--space-xs) }
+.bridge-who b { font-weight: 500 }
 .bridge-who .sub { flex-basis: 100%; margin: 0 }
-.bridge-profiles .kv { margin: 0 }
+.bridge-profiles .kv { display: flex; flex-wrap: wrap; gap: 0 var(--space-md); margin: 0 }
+.bridge-profiles .kv > div { border-top: 0; padding-top: 0; justify-content: flex-start }
+.bridge-profiles .kv dd { text-align: left }
 .bridge-fail { font-size: var(--text-sm); display: grid; gap: var(--space-3xs); min-width: 0; overflow-wrap: anywhere }
 .bridge-install ol { margin: 0; padding-left: var(--space-lg); display: grid; gap: var(--space-2xs); font-size: var(--text-sm) }
 .bridge-install code { overflow-wrap: anywhere }
@@ -112,7 +117,7 @@ export const bridge: Module = {
       const [, name, account] = /^(.*?) \((.*)\)$/.exec(PROFILES[p]) ?? ['', PROFILES[p], '']
       const jobs = stats.map(x => `${x.n} ${JOB[x.status] ?? x.status}`).join(', ')
       return `<li><div class="bridge-who"><b>${esc(name)}</b>${st}${account ? `<div class="sub muted">${esc(account)}</div>` : ''}</div>
-        <dl class="kv"><div><dt>Lần cuối</dt><dd>${seen ? esc(ago(seen.at, v.now)) : '—'}</dd></div><div><dt>Phiên bản</dt><dd>${seen ? `v${esc(seen.version)}` : '—'}</dd></div>
+        <dl class="kv"><div><dt>Lần cuối</dt><dd>${seen ? esc(ago(seen.at, v.now)) : 'chưa có'}</dd></div><div><dt>Phiên bản</dt><dd>${seen ? `<span class="measured">v${esc(seen.version)}</span>` : 'chưa có'}</dd></div>
         <div><dt>Việc 24 giờ</dt><dd>${esc(jobs || 'không có')}</dd></div></dl>
         ${fail ? `<div class="bridge-fail"><span class="label">Lỗi gần nhất, ${esc(ago(fail.created_at, v.now))}</span><span class="warn-t">${esc(cut(fail.error, 100))}</span><span class="muted">${esc(cut(fail.url, 60))}</span></div>` : ''}</li>`
     }).join('')
@@ -122,7 +127,7 @@ export const bridge: Module = {
         <li>Trong Chrome của từng profile, mở <code>chrome://extensions</code> và bật Developer mode.</li>
         <li>Bấm Load unpacked, chọn <code>${esc(EXTENSION_DIR)}</code>.</li></ol>
         <p class="sub muted">Extension chỉ đọc (GET và chữ trên trang), và chỉ các trang trong danh sách cho phép.</p></details></div>`,
-      'cổng 8788, chỉ trên máy này', 'bridge', { cls: 'bridge-panel' })
+      'cổng 8788, chỉ trên máy này', 'bridge', { cls: ledger('bridge-panel', needsYou(_s, this.alerts!(_s, v))) })
   },
 
   alerts(_s, v) {

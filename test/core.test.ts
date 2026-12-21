@@ -160,6 +160,8 @@ test('md: Claude replies render as safe HTML', () => {
   assert.match(h, /<a href="https:\/\/a\.com\/x\?a=1&#38;b=2" [^>]*>https:\/\/a\.com\/x\?a=1&#38;b=2<\/a>\. và <a href="https:\/\/b\.com"[^>]*>link<\/a> \[xấu\]\(javascript:alert\(1\)\)/)
   assert.match(h, /&#60;img src=x onerror=alert\(1\)&#62; ad_revenue_x 2 \* 3<\/p><\/div>$/)
   assert.ok(!/<(script|img)/.test(h))
+  // a file reference the VS Code entrypoint asks for (D36): its text as code; a scheme that is not https stays text
+  assert.equal(md('xem [a.ts:42](src/a.ts#L42) và [x](javascript:y)'), '<div class="md"><p>xem <code>a.ts:42</code> và [x](javascript:y)</p></div>')
 })
 
 test('multipart: fields and non-empty files through Node\'s own parser', async () => {

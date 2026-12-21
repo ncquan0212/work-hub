@@ -8,6 +8,7 @@ import { promisify } from 'node:util'
 import { CODE, HOME } from '../config.ts'
 import { ago, cut, empty, esc, pill, section, stale, TZ } from '../core/html.ts'
 import type { Alert, Module } from '../core/types.ts'
+import { ledger, ledgerCss, needsYou } from './ledger.ts'
 
 const run = promisify(execFile)
 const MT = join(CODE, 'market-tool')
@@ -59,7 +60,7 @@ export type MarketData = {
 }
 
 export const market: Module<MarketData> = {
-  id: 'market', title: 'market-tool', group: 'ops', every: 60, timeout: 30,
+  id: 'market', title: 'market-tool', group: 'ops', zone: 'rail', every: 60, timeout: 30,
 
   async collect({ now, signal }) {
     let service = 'not loaded', pid: string | null = null
@@ -93,18 +94,18 @@ export const market: Module<MarketData> = {
     } finally { db.close() }
   },
 
-  css: String.raw`
+  css: ledgerCss('market-panel') + String.raw`
 .market-panel .act { display: inline-flex; align-items: center; gap: var(--space-xs) }
 .market-body { container: market / inline-size; display: grid; gap: var(--space-lg); min-width: 0 }
 .market-stats { display: grid; margin: 0; min-width: 0 }
 .market-stats > div { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-sm); padding: var(--space-xs) 0; border-top: 1px solid var(--rule); min-width: 0 }
 .market-stats dt { color: var(--muted); font-size: var(--text-sm); font-weight: 500; flex-shrink: 0 }
 .market-stats dd { margin: 0; min-width: 0; text-align: right; font-variant-numeric: tabular-nums }
-.market-stats .market-v { font-weight: 600 }
+.market-stats .market-v { font-weight: 500 }
 .market-stats > .market-lead { display: grid; justify-content: start; gap: var(--space-2xs); border-top: 0; padding: 0 0 var(--space-sm) }
 .market-stats > .market-lead dd { text-align: left }
 .market-warn { display: grid; gap: var(--space-xs); min-width: 0 }
-.market-warns .market-hot { font-weight: 600; color: var(--ink) }
+.market-warns .market-hot { font-weight: 500; color: var(--warn) }
 .market-warns code { font-size: var(--text-xs); color: var(--muted); overflow-wrap: anywhere }
 @container market (min-width: 36rem) {
   .market-stats { grid-template-columns: minmax(0, 1.4fr) repeat(3, minmax(0, 1fr)); column-gap: var(--space-lg) }
@@ -120,7 +121,7 @@ export const market: Module<MarketData> = {
   .market-warns tbody tr:last-child { border-bottom: 0; padding-bottom: 0 }
   .market-warns tbody tr > td { display: block; padding: 0; border: 0; text-align: left; white-space: normal; min-width: 0 }
   .market-warns tbody tr > td:first-child, .market-warns tbody tr > td.wrap { flex-basis: 100%; position: static; box-shadow: none; background: none; padding: 0 }
-  .market-warns tbody tr > td:first-child { font-weight: 600 }
+  .market-warns tbody tr > td:first-child { font-weight: 500 }
   .market-warns tbody tr > td:empty { display: none }
   .market-warns td[data-label]::before { content: attr(data-label) " "; color: var(--muted); font-weight: 400 }
 }
@@ -128,21 +129,21 @@ export const market: Module<MarketData> = {
 
   panel(s, v) {
     const m = s?.data
-    const o = { cls: 'market-panel', span: 2 as const }
+    const o = { cls: ledger('market-panel', needsYou(s, this.alerts!(s, v))) }
     if (!m) return section(this.title, `${stale(s, v.now)}${empty('Đang lấy lần đầu…')}`, '', 'market', o)
     const eq = m.equity ?? [] // paper_days.equity is a ratio of starting capital (1.0)
     const total = eq[0] ? eq[0].equity - 1 : null
     const last = eq.length === 2 ? eq[0].equity / eq[1].equity - 1 : null
     const dirty = v.slot<{ key: string; dirty?: number; error?: string }[]>('repos')?.data?.find(x => x.key === 'market')
     const running = m.service === 'running'
-    const act = `${pill(running ? 'ok' : 'bad', running ? 'đang chạy' : m.service)}${m.pid ? `<span class="muted">pid ${esc(m.pid)}</span>` : ''}`
+    const act = `${pill(running ? 'ok' : 'bad', running ? 'đang chạy' : m.service)}${m.pid ? `<span class="muted measured">pid ${esc(m.pid)}</span>` : ''}`
     const stat = (label: string, value: string, sub = '', cls = '') => `<div${cls ? ` class="${cls}"` : ''}><dt>${label}</dt><dd>${value}${sub}</dd></div>`
     const stats = [
-      stat('Sổ paper C1, từ đầu', total == null ? '<span class="fig muted">—</span>' : `<span class="fig${total < 0 ? ' bad-t' : ''}">${esc(signed(total))}</span>`,
+      stat('Sổ paper C1, từ đầu', total == null ? '<span class="muted">chưa có</span>' : `<span class="fig${total < 0 ? ' bad-t' : ''}">${esc(signed(total))}</span>`,
         eq[0] ? `<div class="sub muted">đến ${esc(dm(eq[0].day))}${last != null ? `, phiên trước <span class="${last < 0 ? 'bad-t' : 'ok-t'}">${esc(signed(last))}</span>` : ''}</div>` : '', 'market-lead'),
       stat('Tin C1 gần nhất', m.lastC1At ? `<span class="market-v">${esc(hm(m.lastC1At))}</span> <span class="muted">${esc(dmT(m.lastC1At))}</span>` : '<span class="muted">chưa có</span>',
         m.lastC1At ? `<div class="sub muted">${esc(ago(m.lastC1At, v.now))}</div>` : ''),
-      stat('Vị thế mở', m.open.length ? `<span class="market-v">${m.open.map(p => esc(p.sym)).join(', ')}</span>` : '<span class="muted">không có</span>',
+      stat('Vị thế mở', m.open.length ? `<span class="market-v">${m.open.map(p => `<code>${esc(p.sym)}</code>`).join(', ')}</span>` : '<span class="muted">không có</span>',
         m.open.map(p => `<div class="sub muted">${m.open.length > 1 ? `${esc(p.sym)} ` : ''}vào ${esc(dm(p.entry_day))}, giá ${esc(price(p.entry_px))}</div>`).join('')),
       stat('Log cuối', `<span class="market-v">${esc(ago(m.logLastAt, v.now))}</span>`,
         dirty && !dirty.error ? `<div class="sub muted">${dirty.dirty ? `${esc(dirty.dirty)} file chưa commit` : 'không có file chưa commit'}</div>` : ''),

@@ -14,6 +14,7 @@ import { ago, clock, cut, empty, esc, num, pill, section, stale, until, usd } fr
 import { NotConfigured, type Alert, type Module, type Slot } from '../core/types.ts'
 import { binary } from '../lib/claude.ts'
 import { childEnv } from '../runner/runner.ts'
+import { ledger, ledgerCss, needsYou } from './ledger.ts'
 
 const run = promisify(execFile)
 // no transcript (it would show as a session under Agent), no MCP servers to start
@@ -90,19 +91,24 @@ export function usageLine(s: Slot<Usage> | undefined, now: number) {
   return `<p class="usage-line" title="${esc(ageNote)}"><a href="/ops#usage">Usage Claude</a>${pills}<span class="muted">${esc(reset)}${s!.ok ? '' : `${reset ? ', ' : ''}${esc(ageNote)}, lần lấy cuối lỗi`}</span></p>`
 }
 
-const CSS = String.raw`
-.usage-list { display: grid; gap: var(--space-md); margin: 0; padding: 0; list-style: none }
-.usage-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2xs) var(--space-sm) }
-.usage-n { margin-left: auto; font-weight: 600; font-variant-numeric: tabular-nums }
-.usage-bar { appearance: none; -webkit-appearance: none; display: block; width: 100%; height: 6px; margin: var(--space-2xs) 0; border: 0; border-radius: var(--radius-pill); background: var(--paper-3); overflow: hidden; color: var(--accent) }
-.usage-bar::-webkit-progress-bar { background: var(--paper-3); border-radius: var(--radius-pill) }
-.usage-bar::-webkit-progress-value { background: currentColor; border-radius: var(--radius-pill) }
-.usage-bar::-moz-progress-bar { background: currentColor; border-radius: var(--radius-pill) }
+// A limit is one line: its name, the bar, the figure; under the bar the reset. The bar is an instrument (cool), amber from the
+// warning line, red from the limit.
+const CSS = ledgerCss('usage-panel') + String.raw`
+.usage-list { display: grid; gap: var(--space-sm); margin: 0; padding: 0; list-style: none }
+.usage-list > li { display: grid; grid-template-columns: minmax(5.5rem, 8rem) minmax(0, 1fr) auto; align-items: center; gap: var(--space-3xs) var(--space-sm) }
+.usage-n { font-size: var(--text-lg); font-weight: 500; font-variant-numeric: tabular-nums; text-align: right; min-width: 3.5rem }
+.usage-bar { appearance: none; -webkit-appearance: none; display: block; width: 100%; height: 4px; border: 0; border-radius: var(--radius-xs); background: var(--paper-3); overflow: hidden; color: var(--cool) }
+.usage-bar::-webkit-progress-bar { background: var(--paper-3); border-radius: var(--radius-xs) }
+.usage-bar::-webkit-progress-value { background: currentColor; border-radius: var(--radius-xs) }
+.usage-bar::-moz-progress-bar { background: currentColor; border-radius: var(--radius-xs) }
 .usage-bar.warn { color: var(--warn) }
 .usage-bar.bad { color: var(--bad) }
-.usage-meta, .usage-line { display: flex; flex-wrap: wrap; gap: 0 var(--space-sm); font-size: var(--text-sm); color: var(--muted) }
+.usage-meta, .usage-line { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-sm); font-size: var(--text-sm); color: var(--muted) }
+.usage-list .usage-meta { font-size: var(--text-xs) }
+.usage-list .usage-meta, .usage-list > li > p { grid-column: 2 / -1 }
+.usage-list > li > p { margin: 0 }
 .usage-why pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--text-xs); color: var(--ink-2) }
-.usage-line { grid-column: 1 / -1; margin: 0; align-items: center; gap: var(--space-2xs) var(--space-xs); color: var(--ink-2) }
+.usage-line { grid-column: 1 / -1; margin: 0; gap: var(--space-2xs) var(--space-xs); color: var(--ink-2) }
 `
 
 export const usage: Module<Usage> = {
@@ -112,12 +118,14 @@ export const usage: Module<Usage> = {
 
   panel(s, v) {
     const d = s?.data
-    if (!d) return section(this.title, stale(s, v.now) || empty('Đang lấy lần đầu…'), '', 'usage')
+    const hot = needsYou(s, this.alerts!(s, v)), o = { cls: ledger('usage-panel', hot) }
+    if (!d) return section(this.title, stale(s, v.now) || empty('Đang lấy lần đầu…'), '', 'usage', o)
     const rows = d.limits.map(l => {
-      const on = live(l, v.now)
-      return `<li><div class="usage-head"><span>${esc(l.label)}</span>${on ? word(l) : ''}<span class="usage-n">${on ? `${esc(l.percent)}%` : 'đã reset'}</span></div>
+      const on = live(l, v.now), w = on ? word(l) : ''
+      return `<li><span>${esc(l.label)}</span>
         <progress class="usage-bar ${on ? tone(l) : ''}" value="${on ? Math.min(100, l.percent) : 0}" max="100" aria-label="${esc(l.label)} đã dùng ${on ? esc(l.percent) : 0}%"></progress>
-        ${l.resetsAt ? `<div class="usage-meta"><span>reset ${esc(clock(l.resetsAt))}</span>${on ? `<span>${esc(until(l.resetsAt, v.now))}</span>` : ''}</div>` : ''}
+        <span class="usage-n">${on ? `${esc(l.percent)}%` : 'đã reset'}</span>
+        ${l.resetsAt || w ? `<div class="usage-meta">${w}${l.resetsAt ? `<span class="measured">reset ${esc(clock(l.resetsAt))}</span>${on ? `<span>${esc(until(l.resetsAt, v.now))}</span>` : ''}` : ''}</div>` : ''}
         ${l.locked && on ? `<p class="bad-t">Bị khoá: ${esc(cut(l.locked, 120))}</p>` : ''}</li>`
     }).join('')
     const x = d.extra
@@ -125,7 +133,7 @@ export const usage: Module<Usage> = {
     const extra = x ? `<p class="sub">Credit dùng thêm: ${x.enabled ? 'bật' : 'tắt'}, đã dùng ${esc(cash(x.used))} trên hạn mức ${esc(cash(x.limit))}</p>` : ''
     const why = d.text ? `<details class="usage-why"><summary>Vì sao tốn (các session trên máy này)</summary><pre>${esc(d.text)}</pre></details>` : ''
     return section(this.title, `${stale(s, v.now)}<ul class="usage-list">${rows}</ul>${extra}
-      <p class="sub muted">Lấy lúc ${esc(clock(d.fetchedAt))}, ${esc(ago(d.fetchedAt, v.now))}</p>${why}`, 'cả tài khoản, mọi máy', 'usage')
+      <p class="sub muted">Lấy lúc <span class="measured">${esc(clock(d.fetchedAt))}</span>, ${esc(ago(d.fetchedAt, v.now))}</p>${why}`, 'cả tài khoản, mọi máy', 'usage', o)
   },
 
   alerts(s, v): Alert[] {

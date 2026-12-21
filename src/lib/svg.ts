@@ -70,8 +70,8 @@ export function lineChart(o: { days: string[]; series: Series[]; fmt: (v: number
   // hover: one band per day, native tooltip listing every series
   const band = (W - L - R) / Math.max(1, days.length - 1)
   const hits = days.map((d, i) => {
-    const vals = series.map(s => `${s.label}: ${s.values[i] == null ? '—' : fmt(s.values[i]!)}`).join(', ')
-    return `<rect class="hit" x="${(x(i) - band / 2).toFixed(1)}" y="${T}" width="${band.toFixed(1)}" height="${H - T - B}"><title>${esc(ddmm(d))} — ${esc(vals)}</title></rect>`
+    const vals = series.map(s => `${s.label}: ${s.values[i] == null ? 'chưa có' : fmt(s.values[i]!)}`).join(', ')
+    return `<rect class="hit" x="${(x(i) - band / 2).toFixed(1)}" y="${T}" width="${band.toFixed(1)}" height="${H - T - B}"><title>${esc(ddmm(d))}, ${esc(vals)}</title></rect>`
   }).join('')
 
   const legend = series.length > 1 ? `<div class="legend">${series.map(s => `<span><i class="${s.cls}"></i>${esc(s.label)}</span>`).join('')}</div>` : ''
@@ -103,7 +103,7 @@ export function bigChart(o: { days: string[]; series: Series[]; fmt: (v: number)
   // HTML too: a fixed 8px, where a share of the plot would be a stub on a phone held sideways and a post on a PC
   const rug = (o.markers ?? []).filter(m => idx.has(m.day)).map(m => `<i class="bc-rug" style="left:${pct(px(idx.get(m.day)!))}" title="${esc(ddmm(m.day))}: ${esc(m.label)}"></i>`).join('')
   const band = 1000 / (n - 1)
-  const hits = days.map((d, i) => `<rect class="hit" x="${(X(i) - band / 2).toFixed(1)}" y="0" width="${band.toFixed(1)}" height="1000"><title>${esc(ddmm(d))} — ${esc(series.map(s => `${s.label}: ${s.values[i] == null ? '—' : fmt(s.values[i]!)}`).join(', '))}</title></rect>`).join('')
+  const hits = days.map((d, i) => `<rect class="hit" x="${(X(i) - band / 2).toFixed(1)}" y="0" width="${band.toFixed(1)}" height="1000"><title>${esc(ddmm(d))}, ${esc(series.map(s => `${s.label}: ${s.values[i] == null ? 'chưa có' : fmt(s.values[i]!)}`).join(', '))}</title></rect>`).join('')
   const main = series.find(s => s.cls === 's1') ?? series[0], li = main.values.findLastIndex(v => v != null)
   const dot = li >= 0 ? `<i class="bc-dot" style="left:${pct(px(li))};top:${pct(py(main.values[li]!))}"></i>` : ''
   const end = li >= 0 ? `<span style="top:${pct(py(main.values[li]!))}">${esc(fmt(main.values[li]!))}</span>` : ''
@@ -167,7 +167,7 @@ export function xyChart(o: { xs: number[]; series: XYSeries[]; fmt: (v: number) 
   const endText = ends.map(e => `<span style="top:${pct(e.y)}">${esc(e.s.short ?? e.s.label)} ${esc(fmt(e.s.pts[e.i]!))}</span>`).join('')
   const hits = xs.map((v, i) => {
     const a = i ? (X(i - 1) + X(i)) / 2 : 0, b = i < xs.length - 1 ? (X(i) + X(i + 1)) / 2 : 1000
-    return `<rect class="hit" x="${a.toFixed(1)}" y="0" width="${Math.max(0.5, b - a).toFixed(1)}" height="1000"><title>${esc(o.xLabel(v))}: ${esc(series.map(s => `${s.label} ${s.pts[i] == null ? '—' : fmt(s.pts[i]!)}`).join(', '))}</title></rect>`
+    return `<rect class="hit" x="${a.toFixed(1)}" y="0" width="${Math.max(0.5, b - a).toFixed(1)}" height="1000"><title>${esc(o.xLabel(v))}: ${esc(series.map(s => `${s.label} ${s.pts[i] == null ? 'chưa có' : fmt(s.pts[i]!)}`).join(', '))}</title></rect>`
   }).join('')
   const legend = series.length > 1 ? `<div class="legend">${series.map(s => `<span><i class="${esc(s.cls)}"></i>${esc(s.label)}</span>`).join('')}</div>` : ''
   return `<div class="${esc(o.cls)}"><div class="bigchart" role="img" aria-label="${esc(o.title)}"><div class="bc-y">${ys.join('')}</div>`

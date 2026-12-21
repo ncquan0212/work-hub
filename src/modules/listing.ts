@@ -51,23 +51,22 @@ export const listing: Module<Listing[]> = {
     return out
   },
 
+  // A row per app, hairline-divided: its name and store title on the left, the rating (with the count beside it) on the right, then
+  // the installs bucket and the last update on one line. Ratings share the right edge, so four apps compare at a glance.
   css: String.raw`
 @media (min-width: 48rem) and (max-width: 79.99rem) { .listing-panel { grid-column: 1 / -1 } }
 .listing-body { container: listing / inline-size; min-width: 0 }
-.listing-apps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--space-lg) }
-.listing-apps > li { grid-row: span 5; display: grid; grid-template-rows: subgrid; row-gap: var(--space-2xs); align-content: start; min-width: 0; padding: var(--space-md) 0 0; border-top: 1px solid var(--rule) }
-.listing-apps > li:nth-child(-n+2) { border-top: 0; padding-top: 0 }
-.listing-apps > li:nth-child(n+3) { margin-top: var(--space-md) }
+.listing-apps { list-style: none; margin: 0; padding: 0; display: grid }
+.listing-apps > li { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--space-md); row-gap: var(--space-3xs); align-items: baseline; padding: var(--space-sm) 0; border-top: 1px solid var(--rule); min-width: 0 }
+.listing-apps > li:first-child { border-top: 0; padding-top: 0 }
+.listing-apps > li:last-child { padding-bottom: 0 }
 .listing-apps .sub { margin: 0; overflow-wrap: anywhere }
-.listing-name { font-weight: 600; min-width: 0; overflow-wrap: anywhere }
-.listing-rating { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2xs) var(--space-xs); margin-top: var(--space-2xs) }
-.listing-rating .fig { font-size: var(--text-2xl); font-weight: 400 }
+.listing-name { font-weight: 500; min-width: 0; overflow-wrap: anywhere }
+.listing-rating { grid-column: 2; grid-row: 1 / span 2; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: baseline; gap: var(--space-2xs) var(--space-xs) }
 .listing-none { color: var(--muted); font-size: var(--text-sm) }
-@container listing (min-width: 40rem) {
-  .listing-apps { grid-template-columns: repeat(4, minmax(0, 1fr)) }
-  .listing-apps > li:nth-child(-n+4) { border-top: 0; padding-top: 0; margin-top: 0 }
-  .listing-rating .fig { font-size: var(--text-fig); font-weight: 300 }
-}
+.listing-meta { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 0 var(--space-md); font-size: var(--text-sm) }
+.listing-apps > li > .bad-t { grid-column: 1 / -1 }
+@media (pointer: coarse) { .listing-name a { display: inline-flex; align-items: center; min-height: 44px } }
 `,
 
   panel(s, v) {
@@ -76,9 +75,8 @@ export const listing: Module<Listing[]> = {
     const day = (x: string) => new Date(Date.parse(x)).toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' })
     const items = s.data.map(l => `<li><div class="listing-name">${link(l.url, l.name)}</div>${l.error ? `<p class="sub bad-t">${esc(cut(l.error, 120))}</p>` : `
       <div class="sub muted">${esc(cut(l.title, 48))}</div>
-      <div class="listing-rating">${l.rating == null ? '<span class="listing-none">chưa có điểm</span>' : `<span class="fig">${esc(l.rating.toLocaleString('vi-VN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }))}</span><span class="muted">${esc(num(l.ratings))} lượt</span>`}</div>
-      <div class="sub">${l.installs ? `${esc(l.installs)} lượt cài` : '<span class="muted">chưa rõ lượt cài</span>'}</div>
-      <div class="sub muted">${l.updated ? `cập nhật ${esc(day(l.updated))}` : 'chưa rõ ngày cập nhật'}</div>`}</li>`).join('')
+      <div class="listing-rating">${l.rating == null ? '<span class="listing-none">chưa có điểm</span>' : `<span class="big">${esc(l.rating.toLocaleString('vi-VN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }))}</span><span class="muted">${esc(num(l.ratings))} lượt</span>`}</div>
+      <div class="listing-meta"><span>${l.installs ? `${esc(l.installs)} lượt cài` : '<span class="muted">chưa rõ lượt cài</span>'}</span><span class="muted">${l.updated ? `cập nhật ${esc(day(l.updated))}` : 'chưa rõ ngày cập nhật'}</span></div>`}</li>`).join('')
     return section(this.title, `${stale(s, v.now)}<div class="listing-body"><ul class="listing-apps">${items}</ul></div>`, `Play US, tiếng Anh, ${ago(s.dataAt, v.now)}`, 'listing', o)
   },
 }

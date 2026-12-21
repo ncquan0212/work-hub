@@ -12,7 +12,7 @@ A/B test, tình trạng repo và phản hồi của user.
 |---|---|---|
 | Hôm nay | `/` | Việc cần để ý (gom từ mọi trang), việc đang chờ bạn, số chính hôm qua của từng app |
 | Develop | `/develop` | Bảng task giữa bạn và AI: tạo task, trao đổi, bấm duyệt thì AI sửa repo; `/develop/all` tìm mọi task. Issue Jira giao cho bạn |
-| Report | `/report` | Số hằng ngày theo app (Databuckets, Crashlytics): biểu đồ, MA7/MA28, cờ bất thường. Điểm KPI theo bộ chỉ số công ty (3 thang IAA, Hybrid, IAP), chi tiết từng chỉ số ở `/report/kpi/<app>` |
+| Report | `/report` | Số hằng ngày theo app (Databuckets, Crashlytics): biểu đồ, MA7/MA28, cờ bất thường |
 | Theo dõi | `/track` | So 2 version, A/B test theo nhóm user cài mới, kiểm SRM, kết luận |
 | Vận hành | `/ops` | Usage của tài khoản Claude, phiên AI đang chạy, git các repo, crash 24 giờ, Remote Config, Play Console, AdMob, thông báo |
 | Phản hồi | `/feedback` | Mail phản hồi của user, trang Play công khai của từng app |
@@ -62,5 +62,6 @@ Bảng trong `hub.db` chỉ được thêm, không bị xoá, nên pull muộn v
 | [docs/sources.md](docs/sources.md) | Từng nguồn dữ liệu: dùng credential nào, giới hạn, chỗ dễ sai |
 | [docs/architecture.md](docs/architecture.md) | Module, service, cách thêm hay bỏ một phần, đổi AI chạy Develop |
 | [docs/ui.md](docs/ui.md) | Hệ thiết kế của các trang |
-| [docs/decisions.md](docs/decisions.md) | Các quyết định kỹ thuật (D1–D24) và lý do |
+| [design.md](design.md) | Hệ đã khoá (theme Console): nghĩa của màu, phông, nút, mặt phẳng |
+| [docs/decisions.md](docs/decisions.md) | Các quyết định kỹ thuật (D1–D35) và lý do |
 | [AGENTS.md](AGENTS.md) | Luật làm việc cho mọi AI |

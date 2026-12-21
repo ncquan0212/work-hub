@@ -135,6 +135,9 @@ const FILTERS = [['Tất cả', ''], ['Gấp và Cần xem', 'bad,warn']]
 const filterBar = (tones: NoteTone[]) => `<nav class="notify-filter" aria-label="Lọc thông báo">${FILTERS.map(([label, q]) =>
   `<a href="${PAGE}${q ? `?tone=${q}` : ''}"${tones.join() === q ? ' aria-current="true"' : ''}>${label}</a>`).join('')}</nav>`
 
+// the scheduler joins what a failing collector said with " · ": one line each here, never a dot-joined string (docs/ui.md; the scheduler is core)
+export const bodyLines = (t: string) => t.split(' · ').map(x => `<span>${esc(x)}</span>`).join('')
+
 function itemList(rows: NoteRow[], now: number, tones: NoteTone[]) {
   if (!rows.length) return empty(tones.length ? 'Không có thông báo Gấp hay Cần xem.' : 'Chưa có thông báo nào.')
   // one heading per Vietnam day (rows are newest first), so "Gấp" of yesterday is found by day, not by scrolling past chatter
@@ -142,9 +145,10 @@ function itemList(rows: NoteRow[], now: number, tones: NoteTone[]) {
   const days = Map.groupBy(rows, n => n.day)
   const item = (n: NoteRow) => {
     const pushed = pushText(n)
-    return `<li${n.read_at ? '' : ' class="notify-new"'}>
-    <div class="row">${n.read_at ? '' : pill('info', 'Mới')}${TONE_CHIP[n.tone] ?? ''}<a href="${esc(hubPath(n.url))}"><b>${esc(n.tone === 'bad' ? n.title.replace(/^Gấp: /, '') : n.title)}</b></a></div>
-    ${n.body ? `<div class="sub">${esc(plain(n.body))}</div>` : ''}<div class="sub muted"><time datetime="${esc(new Date(n.created_at).toISOString())}" title="${esc(clock(n.created_at))}">${esc(clock(n.created_at).slice(0, 5))}</time>${pushed ? `, <span>${esc(pushed)}</span>` : ''}</div></li>`
+    // time first: the ledger's left column; the title, its chips, the body (two lines) and, only when worth saying, what became of the push
+    return `<li${n.read_at ? '' : ' class="notify-new"'}><time class="measured" datetime="${esc(new Date(n.created_at).toISOString())}" title="${esc(clock(n.created_at))}">${esc(clock(n.created_at).slice(0, 5))}</time>
+    <div class="notify-main"><div class="row">${n.read_at ? '' : pill('info', 'Mới')}${TONE_CHIP[n.tone] ?? ''}<a href="${esc(hubPath(n.url))}"><b>${esc(n.tone === 'bad' ? n.title.replace(/^Gấp: /, '') : n.title)}</b></a></div>
+    ${n.body ? `<div class="sub notify-body">${bodyLines(plain(n.body))}</div>` : ''}${pushed ? `<div class="sub muted">${esc(pushed)}</div>` : ''}</div></li>`
   }
   return [...days].map(([day, xs]) => `<h3>${day === today ? 'Hôm nay' : day === yesterday ? 'Hôm qua' : esc(ddmm(day))} <span class="muted">${xs.length}</span></h3>
   <ul class="list">${xs.map(item).join('')}</ul>`).join('')
@@ -171,7 +175,7 @@ function page(v: View, tones: NoteTone[]) {
     <p class="sub muted">Báo khi: Claude trả lời hoặc hỏi lại, “Duyệt và làm” xong, việc chạy nền xong, lượt lỗi; cảnh báo Gấp; nguồn lỗi hai lần liền. Mỗi việc một lần một ngày.</p>
     <h3>Máy đã bật</h3>${deviceList(ds, v.now)}`
   // the button first: on a phone it would sit under up to 100 notifications
-  const body = board(section('Thông báo đẩy', push, ds.length ? `${ds.length} máy` : '', 'push')
+  const body = board(section('Thông báo đẩy', push, ds.length ? `${ds.length} máy` : '', 'push', { cls: 'notify-pushbox' })
     + section('Đã báo', filterBar(tones) + itemList(rows, v.now, tones), n ? `${n} chưa đọc` : '', 'list', { cls: 'notify-items' })) + scriptTag
   // seen now; this page still showed them as new. A filtered page hides the rest, so it marks only the rows it showed
   if (tones.length) for (const r of rows) markRead(v.db, r.id, { only: true, now: v.now })
@@ -183,24 +187,34 @@ const intParam = (req: Req) => { const n = Number(req.params.id); return Number.
 // the device the request came from (core/access.ts, by tailnet IP); 'local' is a browser on the hub's own machine at 127.0.0.1
 const deviceName = (req: Req) => !req.who || req.who === 'local' ? `${hostname()} (127.0.0.1)` : req.who
 
+// The ledger of what was reported: a day heading with its count over a hairline, then a row per notification (time in its own
+// column, the title underlined, two lines of body). Unread rows carry the amber rule; the current filter is marked like a tab.
 const CSS = `
-.notify-items .list > li.notify-new { box-shadow: inset 3px 0 0 var(--accent); padding-left: var(--space-sm); border-radius: 0 }
+.notify-items .list > li { display: grid; grid-template-columns: 3rem minmax(0, 1fr); gap: 0 var(--space-sm); align-items: baseline; padding-left: var(--space-sm) } /* every row keeps the gutter the unread rule sits in, so the times line up */
+.notify-items .list > li.notify-new { box-shadow: inset 2px 0 0 var(--accent) }
+.notify-items time { font-size: var(--text-xs); color: var(--muted) }
+.notify-main { display: grid; gap: var(--space-3xs); min-width: 0 }
+.notify-body span { display: block }
+.notify-body { color: var(--ink-2); overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden }
 .notify-push { display: grid; gap: var(--space-sm) }
 .notify-push [hidden] { display: none }
+.notify-pushbox b { font-weight: 500 }
 /* the title is a link: underlined, so it does not read as a bold word (core's .list a is bare until hover) */
 .notify-items .list a { text-decoration: underline; text-decoration-color: var(--rule-2); text-decoration-thickness: 1px; text-underline-offset: 0.2em }
 @media (hover: hover) { .notify-items .list a:hover { text-decoration-color: var(--accent) } }
-.notify-items h3 { margin-top: var(--space-md) }
+.notify-items .list b { font-weight: 500 }
+.notify-items h3 { margin-top: var(--space-lg); padding-bottom: var(--space-xs); border-bottom: 1px solid var(--rule-2); font-size: var(--text-sm); color: var(--ink-2) }
 .notify-items .notify-filter + h3 { margin-top: 0 }
-.notify-items h3 + .list > li:first-child { padding-top: var(--space-xs) }
+.notify-items h3 + .list > li:first-child { padding-top: var(--space-sm) }
 .notify-filter { display: flex; flex-wrap: wrap; gap: var(--space-xs); margin-bottom: var(--space-sm) }
-.notify-filter a { display: inline-flex; align-items: center; min-height: 36px; padding: 0 var(--space-md); border-radius: var(--radius-pill); font-size: var(--text-sm); font-weight: 500;
-  color: var(--ink-2); text-decoration: none; box-shadow: inset 0 0 0 1px var(--rule-2); transition: background-color var(--dur-micro) var(--ease-out) }
-.notify-filter a[aria-current] { background: var(--paper-3); color: var(--ink); box-shadow: inset 0 0 0 1px var(--muted) }
-@media (hover: hover) { .notify-filter a:hover { background: var(--paper-3) } }
+.notify-filter a { display: inline-flex; align-items: center; min-height: 36px; padding: 0 var(--space-xs); font-size: var(--text-sm); font-weight: 500;
+  color: var(--muted); text-decoration: none; transition: color var(--dur-micro) var(--ease-out) }
+.notify-filter a[aria-current] { color: var(--ink); box-shadow: inset 0 -2px 0 var(--accent) }
+@media (hover: hover) { .notify-filter a:hover { color: var(--ink) } }
 @media (pointer: coarse) { .notify-filter a { min-height: 44px } }
-/* beside the push panel: one column of two on a tablet, two of three from 80rem */
-@media (min-width: 80rem) { .board > .notify-items { grid-column: span 2 } }
+/* beside the push panel: one column of two on a tablet, two of three from 80rem, three of four from 120rem */
+@media (min-width: 80rem) { .board > .notify-items { grid-column: span 2 } .notify-pushbox { position: sticky; top: calc(var(--bar-h) + var(--gap)) } } /* the switch stays in reach beside a long list */
+@media (min-width: 120rem) { .board > .notify-items { grid-column: span 3 } }
 `
 
 export const notifyModule: Module = {

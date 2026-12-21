@@ -2,7 +2,7 @@
 // specific to one AI (CLI arguments, permission rules, its output) is in its own file: lib/claude.ts for Claude Code.
 import { existsSync } from 'node:fs'
 import { join, sep } from 'node:path'
-import { AI, APPS, CHROME_BROWSERS, ENABLED, HOME, PORT, RC_DIR, rcKeyPath } from '../../config.ts'
+import { AI, APPS, CHROME_BROWSERS, ENABLED, HOME, RC_DIR, rcKeyPath } from '../../config.ts'
 import * as claude from '../../lib/claude.ts'
 import type { RunMode, Task, TurnKind } from './store.ts'
 
@@ -16,6 +16,10 @@ export const ai = Object.hasOwn(AIS, AI) ? AIS[AI] : claude
 // TURN_MAX_MS in any case. Not a flat 45 min: a workflow on Databuckets can run longer, and it keeps printing
 // task_progress lines while it works (task #5 planned 30 to 45 min, 2026-11-09)
 export const TURN_TIMEOUT_MS = 45 * 60_000, TURN_MAX_MS = 4 * 3600_000
+// A shell command that used no CPU for this long is stuck and killed (D37). Not a silence limit: an Idol build takes 20+
+// minutes with nothing in the stream (owner 2026-12-09), and its JVM always uses some CPU (an idle Gradle daemon: ≥ 0.04 s
+// every 20 s, measured 09/12); the stuck `find` of 09/12 stayed at 0.20 s for 13 minutes
+export const SHELL_STUCK_MS = 15 * 60_000
 
 // Per-task run mode (owner 2026-11-09, architecture.md "Develop"). Empty = today's default: the account's model and effort, thinking on,
 // no ultracode, no Chrome. ai.DEFAULT_LABEL says what that is today. Model and thinking lists: ai.features.
@@ -71,19 +75,8 @@ export const NOTES_RULE = [
   `- Memory chung của owner (nguồn dữ liệu, tài khoản, quy ước chung), KHÁC memory của repo đã có sẵn trong ngữ cảnh: ${join(HOME, '.claude/projects', claude.projectDir(HOME), 'memory/MEMORY.md')}. Đọc khi task cần.`,
 ].join('\n')
 
-// Every turn: the apps' company KPI scores (owner 20/11: so a task sees which metrics fall short and what to improve). The
-// kpi module's local JSON, not data/ (denied: it holds the hub's keys). Only in a copy that runs kpi. ponytail: PORT as
-// the runner sees it; it loads no .env, so a PORT set only there would point elsewhere.
-const KPI_APPS = APPS.filter(a => a.kpiType)
-export const KPI_RULE = ENABLED.has('kpi') && KPI_APPS.length ? [
-  `Điểm KPI công ty của ${KPI_APPS.map(a => a.name).join(', ')} (bộ chỉ số công ty, hub lấy mỗi sáng): curl -s http://127.0.0.1:${PORT}/report/kpi.json`,
-  'Mỗi app: tổng điểm theo từng thang (mainScale là thang công ty chấm app đó), rồi từng chỉ số của thang chính, mất nhiều điểm nhất trước:',
-  'giá trị, chuẩn, mức đạt, điểm mất, nguồn số (note). Đọc khi task chạm chất lượng app, quảng cáo, retention, bán gói, hoặc khi cần chọn',
-  'việc nên cải thiện; nói rõ chỉ số nào, đang mất bao nhiêu điểm. Chỉ số ghi "Trang công ty nhập tay" thì hub không có số. Chỉ đọc.',
-].join('\n') : ''
-
 /** The system prompt of every turn, whatever the AI (it adds its own, e.g. Claude's browser rule). */
-export const SYSTEM_RULES = [RC_RULE, KPI_RULE, NOTES_RULE].filter(Boolean)
+export const SYSTEM_RULES = [RC_RULE, NOTES_RULE].filter(Boolean)
 
 const TQ = '"""'
 
@@ -92,6 +85,8 @@ const RULES = [
   'Đây là luồng trao đổi riêng của task này: owner đọc trả lời của bạn trên điện thoại.',
   'Quy tắc trong CLAUDE.md của owner và của repo vẫn áp dụng, nhất là: tối đa 5 agent mỗi lần chạy Workflow hay Agent.',
   'Tin của owner bắt đầu bằng /tên là lệnh hoặc skill owner chạy (như /code-review high): làm theo nó, trong giới hạn của lượt này.',
+  // D37: twice (07/12, 09/12) such a find sat in ~/Library/Containers, which macOS will not let it read, and held the task open
+  'Không quét cả ổ hay cả thư mục home (find /, find ~, kể cả có -maxdepth hay -not -path): trên macOS lệnh đó kẹt ở ~/Library/Containers và giữ task chạy mãi. Tìm trong thư mục cụ thể (macOS: có thể dùng mdfind).',
 ]
 
 const DISCUSS = [

@@ -85,33 +85,36 @@ export const gmail: Module<GmailData> = {
     return parseFeed(r.body)
   },
 
+  // The mailbox as a ledger: a link row of the apps with their counts, then a list per app, a hairline between rows.
+  // What the user wrote leads (the subject is the form's template and repeats the app); the subject is the link, small, under it.
   css: String.raw`
 @media (min-width: 120rem) { .gmail-panel { grid-column: span 3 } }
 .gmail-body { container: gmail / inline-size; display: grid; gap: var(--space-md); min-width: 0 }
-.gmail-index { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-xs) }
-.gmail-index a, .gmail-index span { display: inline-flex; align-items: center; gap: var(--space-xs); min-height: 36px; padding: 0 var(--space-md); border-radius: var(--radius-pill);
-  font-size: var(--text-sm); font-weight: 500; text-decoration: none; box-shadow: inset 0 0 0 1px var(--rule-2); transition: background-color var(--dur-micro) var(--ease-out) }
-.gmail-index b { font-variant-numeric: tabular-nums }
-.gmail-index span { color: var(--muted); box-shadow: inset 0 0 0 1px var(--rule) }
-@media (hover: hover) { .gmail-index a:hover { background: var(--paper-3) } }
+.gmail-index { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0 var(--space-lg) }
+.gmail-index a, .gmail-index span { display: inline-flex; align-items: center; gap: var(--space-xs); min-height: 32px; font-size: var(--text-sm); font-weight: 500 }
+.gmail-index b { font-weight: 400; color: var(--muted); font-variant-numeric: tabular-nums }
+.gmail-index span { color: var(--muted) }
 @media (pointer: coarse) { .gmail-index a, .gmail-index span { min-height: 44px } }
 .gmail-group { display: grid; gap: var(--space-xs); min-width: 0; scroll-margin-top: calc(var(--bar-h) + var(--space-md)) }
-.gmail-group h3 { display: flex; align-items: baseline; gap: var(--space-xs) }
+.gmail-group h3 { display: flex; align-items: baseline; gap: var(--space-xs); padding-bottom: var(--space-xs); border-bottom: 1px solid var(--rule-2); font-size: var(--text-sm); color: var(--ink-2) }
 .gmail-mails { list-style: none; margin: 0; padding: 0; display: grid }
 .gmail-mails > li { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "from at" "what what"; gap: var(--space-3xs) var(--space-sm); padding: var(--space-sm) 0; border-top: 1px solid var(--rule); min-width: 0 }
-.gmail-mails > li:first-child { border-top: 0; padding-top: var(--space-2xs) }
+.gmail-mails > li:first-child { border-top: 0 }
 .gmail-from { grid-area: from; min-width: 0; font-size: var(--text-sm); overflow-wrap: anywhere }
-.gmail-from b { font-weight: 600 }
+.gmail-from b { font-weight: 500 }
 .gmail-from .sub { margin: 0; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .gmail-at { grid-area: at; font-size: var(--text-sm); color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums }
 .gmail-what { grid-area: what; display: grid; gap: var(--space-3xs); min-width: 0 }
-.gmail-subj { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2xs) var(--space-xs); font-weight: 600; min-width: 0 }
+.gmail-snip { color: var(--ink); overflow-wrap: anywhere; text-align: left; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden }
+.gmail-snip.none { color: var(--muted); font-size: var(--text-sm) }
+.gmail-subj { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2xs) var(--space-xs); font-size: var(--text-sm); color: var(--muted); min-width: 0 }
 .gmail-subj > a, .gmail-subj > span:first-child { min-width: 0; overflow-wrap: anywhere }
-.gmail-snip { color: var(--ink-2); font-size: var(--text-sm); overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden }
-.gmail-snip.none { color: var(--muted) }
+.gmail-subj > a { text-decoration: underline; text-decoration-color: var(--rule-2) }
+@media (hover: hover) { .gmail-subj > a:hover { color: var(--ink); text-decoration-color: var(--accent) } }
+@media (pointer: coarse) { .gmail-subj > a { display: inline-flex; align-items: center; min-height: 44px } }
 .gmail-tags { display: flex; flex-wrap: wrap; gap: var(--space-2xs) }
 @container gmail (min-width: 46rem) {
-  .gmail-mails > li { grid-template-columns: minmax(0, 13rem) minmax(0, 1fr) auto; grid-template-areas: "from what at"; column-gap: var(--space-lg) }
+  .gmail-mails > li { grid-template-columns: minmax(0, 12rem) minmax(0, 1fr) auto; grid-template-areas: "from what at"; column-gap: var(--space-lg) }
 }
 `,
 
@@ -137,10 +140,12 @@ export const gmail: Module<GmailData> = {
     const groups = [...names].map(([k, label], i) => ({ k, id: k === null ? 'gmail-khac' : `gmail-${label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || `g${i}`}`, label, xs: rows.filter(r => key(r.m) === k) }))
       .filter(g => g.k !== null || g.xs.length) // no "App khác 0" chip
     const index = `<ul class="gmail-index" aria-label="Số mail theo app">${groups.map(g => `<li>${g.xs.length ? `<a href="#${g.id}">${esc(g.label)} <b>${g.xs.length}</b></a>` : `<span>${esc(g.label)} <b>0</b></span>`}</li>`).join('')}</ul>`
+    // crash and payment mail is answered first: an amber chip says so; the other topics are plain words
+    const topic = (t: string) => t === 'crash' || t === 'thanh toán' ? pill('warn', t) : `<span>${esc(t)}</span>`
     const mail = ({ m, n, text, tags }: (typeof rows)[number]) => `<li><div class="gmail-from"><b dir="auto">${esc(m.from || m.email)}</b><div class="sub">${esc(m.email)}</div></div>
       <time class="gmail-at" datetime="${esc(new Date(m.at).toISOString())}" title="${esc(clock(m.at))}">${esc(ago(m.at, v.now))}</time>
-      <div class="gmail-what"><div class="gmail-subj">${m.subject ? link(m.link, cut(m.subject, 90)) : link(m.link, '(không có tiêu đề)')}${n > 1 ? `<span class="muted">×${n}</span>` : ''}${m.topics.map(t => pill(t === 'crash' || t === 'thanh toán' ? 'warn' : 'mute', t)).join('')}</div>
-      ${text ? `<p class="gmail-snip" dir="auto">${esc(cut(text, 300))}</p>` : '<p class="gmail-snip none">(không có chữ của user)</p>'}
+      <div class="gmail-what">${text ? `<p class="gmail-snip" dir="auto">${esc(cut(text, 300))}</p>` : '<p class="gmail-snip none">(không có chữ của user)</p>'}
+      <div class="gmail-subj">${m.subject ? link(m.link, cut(m.subject, 90)) : link(m.link, '(không có tiêu đề)')}${n > 1 ? `<span>×${n}</span>` : ''}${m.topics.map(topic).join('')}</div>
       ${tags.length ? `<div class="gmail-tags">${tags.map(t => `<span class="tag">${esc(t)}</span>`).join('')}</div>` : ''}</div></li>`
     const list = groups.filter(g => g.xs.length).map(g => `<div class="gmail-group" id="${g.id}"><h3>${esc(g.label)} <span class="muted">${g.xs.length}</span></h3><ul class="gmail-mails">${g.xs.map(mail).join('')}</ul></div>`).join('')
     return section(this.title, `${stale(s, v.now)}<div class="gmail-body">${index}${list || empty('Không có mail phản hồi chưa đọc.')}</div>`,

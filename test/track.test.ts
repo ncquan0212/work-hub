@@ -494,7 +494,8 @@ test('CON-1: the collector error is one line per source, no dot joiner, the 429 
   initStore(db)
   const err = 'RC XRemote: The operation was aborted due to timeout; Crashlytics XRemote: 429 RESOURCE_EXHAUSTED Quota exceeded for quota metric \'Read Requests per minute\''
   const html = boardPanel({ ok: false, at: now - 3_600_000, error: err }, { now, db, csrf: 't' } as any)
-  assert.equal(html.match(/<li><span class="pill warn">Lỗi<\/span>/g)?.length, 2)
+  // Console redesign: one "Lỗi" chip for the failed run, then a plain line per source (it was a chip on every line)
+  assert.equal(html.match(/<span class="pill warn">Lỗi<\/span>/g)?.length, 1); assert.equal(html.match(/<li><span class="src">/g)?.length, 2)
   assert.match(html, /<span class="src">RC XRemote<\/span> <span title="[^"]*">hết thời gian chờ nguồn<\/span>/)
   assert.match(html, /<span class="src">Crashlytics XRemote<\/span> <span title="[^"]*">vượt hạn mức đọc của nguồn \(429\)<\/span>/)
   assert.ok(!html.includes(' · '))
@@ -534,7 +535,8 @@ const sugg = (db: any, app: string, name: string, start: number, i: number) =>
   insertRun(db, { app, kind: 'ab', name, arms: ['Set1', 'Set2'], weights: [1, 1], start_at: start, end_at: null, source: 'rc', cond: null, exp_id: null, note: null, skey: `s${i}` }, 'suggested', start)!
 const dismissRoute = track.routes!.find(r => r.method === 'POST' && r.path === '/track/run/:id/dismiss')!
 
-test('TRK-1: a run opens with its verdict (chip with a background even for "no difference", primary metric, B against A with interval, date); "(chính)" in forest and table', () => {
+// Console redesign: the verdict word is the largest type of the panel (a status word, .track-word), no longer a chip; the numbers and the order are unchanged
+test('TRK-1: a run opens with its verdict (`.track-word`, one weight and no chip, also for "no difference"; primary metric, B against A with interval, date); "(chính)" in forest and table', () => {
   const db = openDb(':memory:'), start = T('2026-11-01T00:00:00Z')
   initStore(db); initNotify(db)
   const at = (t: string) => ({ now: T(t), db, csrf: 't', slot: () => undefined }) as any
@@ -542,7 +544,7 @@ test('TRK-1: a run opens with its verdict (chip with a background even for "no d
   feed(db, id, T('2026-11-05T12:00:00Z'), { Set1: [1000, 100, 300], Set2: [1000, 200, 600] })
   // before the decision day: "Tạm thời", the day it concludes, no colour on the number
   const verdict = (tone: string, word: string, label: string, when: string) =>
-    new RegExp(`<p class="track-verdict"><span class="pill ${tone}">${word}</span><b>${label}</b><span class="track-mv"><span class="delta [^"]*">▲100,0%</span><span class="track-ci">\\+\\d[^<]* đến \\+\\d[^<]*</span></span><span class="track-sub muted">${when}</span></p>`)
+    new RegExp(`<p class="track-verdict"><span class="track-word ${tone}">${word}</span><b>${label}</b><span class="track-mv"><span class="delta [^"]*">▲100,0%</span><span class="track-ci">\\+\\d[^<]* đến \\+\\d[^<]*</span></span><span class="track-sub muted">${when}</span></p>`)
   const now = at('2026-11-05T13:00:00Z'), page = runPage(now, getRun(db, id)!), card = boardPanel(undefined, now)
   for (const h of [page, card]) assert.match(h, verdict('mute', 'Tạm thời: B tốt hơn', 'Retention D1', 'Kết luận từ ngày 10\\/11'))
   // the card says the primary metric once, in the verdict line; its rows are the reference metrics
@@ -562,7 +564,7 @@ test('TRK-1: a run opens with its verdict (chip with a background even for "no d
   const aa = brainRun(db, 'AA', start, start)
   feed(db, aa, T('2026-11-10T01:00:00Z'), { Set1: [1000, 100, 300], Set2: [1000, 104, 300] })
   const none = runPage(done, getRun(db, aa)!)
-  assert.match(none, /<p class="track-verdict"><span class="pill mute">Chưa thấy khác biệt<\/span><b>Retention D1<\/b>/)
+  assert.match(none, /<p class="track-verdict"><span class="track-word mute">Chưa thấy khác biệt<\/span><b>Retention D1<\/b>/)
   // a suggestion has no verdict
   const s = sugg(db, 'idol', 'abt_x', T('2026-11-09T00:00:00Z'), 1)
   assert.ok(!runPage(done, getRun(db, s)!).includes('track-verdict'))
@@ -606,7 +608,8 @@ test('TRK-7, S13, TRK-8: one button style (the shared .btn), a lone card takes t
   const a = brainRun(db, 'run A', now - 6 * DAY, now)
   const v = { now, db, csrf: 't', slot: () => undefined } as any
   let html = boardPanel(undefined, v)
-  assert.ok(html.includes(`<a class="btn ghost" href="/track/run/${sg}/edit">Sửa</a>`) && html.includes('<a class="btn" href="/track/run/new">Ghi đợt mới</a>'))
+  // a11y review (Console redesign): the suggestion's "Sửa" now carries the run's name in its accessible name (five identical "Sửa" per page)
+  assert.ok(new RegExp(`<a class="btn ghost" href="/track/run/${sg}/edit" aria-label="Sửa [^"]+">Sửa</a>`).test(html) && html.includes('<a class="btn" href="/track/run/new">Ghi đợt mới</a>'))
   assert.ok(runPage(v, getRun(db, a)!).includes(`<a class="btn ghost" href="/track/run/${a}/edit">Sửa</a>`))
   assert.ok(!html.includes('track-btn') && !track.css!.includes('.track-btn'))
   assert.match(html, /class="panel track-card track-solo"/)

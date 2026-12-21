@@ -100,7 +100,6 @@ Code dùng chung nằm trong `src/lib/`:
 | Develop | `build` | Gradle trong repo của app, adb tới máy trong `adbDevices` (D32). Hub kiểm máy, runner build và cài | 2 phút (kiểm máy); build theo thao tác | Tắt |
 | Develop | `jira` | Jira REST, qua PAT (`JIRA_PAT`) hoặc qua extension | 5 phút | Tắt |
 | Report | `report` | Databuckets (4 lần gọi), Crashlytics theo ngày, các mốc RC | 07:05 (ngày UTC trọn lúc 07:00 giờ VN) | Bật |
-| Report | `kpi` | Databuckets (1 lần gọi, 5 EQL của bảng điểm công ty); Crash, ANR, rating Play Console và Native CTR AdMob của `consoles`. Panel "Điểm KPI" và trang `/report/kpi/<app>` (D31) | 07:10 | Bật |
 | Theo dõi | `track` | Databuckets, điều kiện RC, Crashlytics theo version, Play Console qua extension | 30 phút, mỗi phần một đồng hồ | Bật |
 | Vận hành | `usage` | `claude -p /usage` (0 token) rồi `~/.claude.json`: giới hạn phiên và tuần của cả tài khoản (D29). Một dòng trên bảng Develop và trong khung Trạng thái của task | 60 giây | Bật |
 | Vận hành | `agents` | Transcript Claude Code | 60 giây | Bật |
@@ -109,7 +108,7 @@ Code dùng chung nằm trong `src/lib/`:
 | Vận hành | `rc` | Remote Config: version và tham số vừa đổi | 15 phút | Bật |
 | Vận hành | `segsync` | Databuckets (1 lần gọi), Remote Config: thêm campaign mới của một network vào một segment rồi **publish** (D27) | 07:05, cùng giờ Report | Tắt |
 | Vận hành | `market` | Log, state.db và launchd của market-tool (chỉ máy owner) | 60 giây | Tắt |
-| Vận hành | `consoles` | Play Console vitals, rating mặc định (cho `kpi`) và AdMob, đọc trang qua extension | 07:05, cùng giờ Report | Tắt |
+| Vận hành | `consoles` | Play Console vitals và AdMob, đọc trang qua extension | 07:05, cùng giờ Report | Tắt |
 | Vận hành | `bridge` | Trạng thái extension, cổng 8788 | — | Tắt |
 | Vận hành | `notify` | Thông báo, Web Push (mục dưới) | Gửi 5 giây một lần | Bật |
 | Phản hồi | `gmail` | Feed Atom của hộp thư publisher qua extension | 30 phút | Tắt |
@@ -143,6 +142,10 @@ Cột "Mặc định" là `DEFAULT_MODULES` trong `src/config.ts`; module nào c
      về `queued`. Dừng chỉ dừng lượt đang chạy; tin gửi trong lúc đó chạy tiếp sau.
    - Lượt treo bị giết khi im lặng 45 phút (không có dòng stream nào; workflow đang chạy vẫn in `task_progress`) hoặc
      chạy quá 4 giờ (`TURN_TIMEOUT_MS`, `TURN_MAX_MS` trong `prompts.ts`). Trước 09/11 là 45 phút tính từ đầu lượt.
+   - Lệnh shell kẹt (D37): mỗi phút runner cộng CPU của từng nhóm tiến trình shell của phiên (`runningShells` của adapter).
+     Nhóm 15 phút không tăng CPU (`SHELL_STUCK_MS`) bị dừng cả nhóm: Claude báo việc nền đã dừng, lượt kết thúc như thường,
+     phiên mở suốt nên tin gửi lúc đó vẫn vào phiên. Nhóm còn tăng CPU (build Gradle 20+ phút) tính là có output với mức
+     45 phút. Trước D37 một `find ~` kẹt ở `~/Library/Containers` giữ lượt "đang chạy" hàng giờ.
    - Chi phí của lượt là `total_cost_usd` của `result` cuối, vì đó là tổng cộng dồn của phiên, gồm cả agent chạy nền.
    - Chế độ của task (`model`, `effort`, `ultracode`, `chrome`; `isolated` ở bước 4) thành `--model`, `--effort`,
      `--settings {"ultracode":true,"workflowSizeGuideline":"small"}`, `--chrome` kèm `--append-system-prompt` (trình duyệt
@@ -208,10 +211,12 @@ config `ai` chọn nó, và qua đủ 8 probe bên dưới.
 | `features` | `{ images, effort, chrome, background, cost, context, compact, commands: boolean; models: Record<id, nhãn>; efforts: Record<id, nhãn> }`: AI có gì. Trang chỉ hiện phần AI có (ô chọn, khối Context, nút Compact, gợi ý `/`) |
 | `binary()` | Đường dẫn CLI của AI |
 | `turnArgs(task, kind, rules)` | Tham số CLI cho lượt `discuss` hay `execute`, gồm quyền và luật deny; `rules` là lời dặn chung của hub cho mọi lượt (system prompt) |
+| `turnEnv` | Biến môi trường riêng của lượt, runner trộn vào env đã lọc (`childEnv()`). Claude: `CLAUDE_CODE_ENTRYPOINT=claude-vscode` để có tool Artifact (D36). AI không cần thì `{}` |
 | `message(prompt, images)` | Một dòng stdin mang prompt, kèm ảnh (Claude: chữ đứng sau ảnh, vì CLI chỉ đọc lệnh ở khối cuối) |
 | `isCommand(text)` | Tin là một lệnh hay skill của AI (`/tên …`): gửi nguyên văn, không bọc. AI không có lệnh thì trả `false` |
 | `parse(line)` | Một dòng output → `NeutralEvent[]` (không, một hay nhiều sự kiện) |
 | `describeTool(name, input)` | Một dòng ngắn mô tả tool đang chạy, cho trang task |
+| `runningShells(pid)` | Các nhóm tiến trình shell mà tiến trình AI `pid` đang chạy (mỗi lệnh một nhóm riêng, không gồm nhóm của chính AI): id nhóm → CPU đã dùng (giây) và lệnh. Runner dừng nhóm đứng yên (D37). AI không chạy lệnh thành nhóm riêng thì trả `Map` rỗng |
 | `DEFAULT_LABEL` | `{ model, effort }` mặc định của tài khoản, để hiện trên form (`''` = không biết) |
 | `projectDir(path)`, `rulePath(path)` | Tên thư mục phiên của AI cho một đường dẫn; một đường dẫn viết theo cú pháp luật quyền của AI |
 
@@ -344,8 +349,7 @@ model rẻ, file giả, rồi ghi kết quả vào [decisions.md](decisions.md) 
   vài lần với khoảng 36 ngày), thì cả kết quả bị bỏ.
 - Mỗi kết quả tối đa 1.000 dòng.
 - Ngày tính theo UTC. Bucket đầu (thiếu) và bucket hôm nay (đang chạy) luôn bị bỏ.
-- Report: 4 lần gọi mỗi ngày, và 4 lần ngay ở lần chạy đầu khi có app. Điểm KPI (`kpi`): 1 lần gọi mỗi ngày (5 EQL), cũng
-  ngay ở lần chạy đầu khi có app có `kpiType`. Theo dõi: 1 lần gọi D0 mỗi ngày (cũng ngay ở lần chạy đầu), 1 lần gọi (tối đa 7 EQL) cho mỗi đợt đang chạy mỗi 6 giờ, và truy vấn theo giờ của đề xuất trong vài ngày đầu. Segment (`segsync`, khi bật): 1 lần gọi mỗi ngày. Không bao giờ tự gọi lại.
+- Report: 4 lần gọi mỗi ngày, và 4 lần ngay ở lần chạy đầu khi có app. Theo dõi: 1 lần gọi D0 mỗi ngày (cũng ngay ở lần chạy đầu), 1 lần gọi (tối đa 7 EQL) cho mỗi đợt đang chạy mỗi 6 giờ, và truy vấn theo giờ của đề xuất trong vài ngày đầu. Segment (`segsync`, khi bật): 1 lần gọi mỗi ngày. Không bao giờ tự gọi lại.
 
 ## Lệnh
 

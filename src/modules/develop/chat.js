@@ -47,6 +47,8 @@
     const addCopy = () => msgs.querySelectorAll('.msg:not(.me) > .who').forEach(who => {
       if (who.querySelector('.develop-copy')) return
       const b = Object.assign(document.createElement('button'), { type: 'button', className: 'develop-copy', textContent: 'Chép' })
+      const when = who.querySelector('time')?.textContent
+      b.setAttribute('aria-label', 'Chép tin của Claude' + (when ? ', ' + when : '')) // a screen reader lists dozens of these: say which
       b.addEventListener('click', async () => {
         try { await navigator.clipboard.writeText(who.parentElement.querySelector('.md')?.innerText ?? ''); b.textContent = 'Đã chép' } catch { b.textContent = 'Không chép được' }
         setTimeout(() => { b.textContent = 'Chép' }, 1500)

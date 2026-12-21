@@ -35,11 +35,11 @@ test('appendIds: appends to the one segment only, keeps every other rule, never 
   assert.equal(MAX_NEW, 20)
 })
 
-test('panel: "Trước đó" is one span per earlier run, never joined with a middle dot (docs/ui.md)', () => {
+test('panel: "Trước đó" (folded since the Console redesign) is one span per earlier run, never joined with a middle dot (docs/ui.md)', () => {
   const db = openDb(':memory:'); segsync.init!(db)
   const NOW = Date.parse('2026-12-01T03:00:00Z'), ins = db.prepare('insert into segsync_runs (at, status, added, total, seen) values (?, ?, ?, 0, 0)')
   ins.run(NOW - 50 * 3_600_000, 'published', '[{"id":"1","name":"a","users":2}]'); ins.run(NOW - 26 * 3_600_000, 'none', '[]'); ins.run(NOW - 3_600_000, 'none', '[]')
   const html = segsync.panel!({ ok: true, at: NOW, dataAt: NOW } as any, { now: NOW, db } as any)
-  assert.match(html, /<span>Trước đó:<\/span><span>[^<]+ không có campaign mới<\/span><span>[^<]+ đã publish \(1\)<\/span><\/p>/)
+  assert.match(html, /<summary>Trước đó<\/summary><p class="sub muted"><span>[^<]+ không có campaign mới<\/span><span>[^<]+ đã publish \(1\)<\/span><\/p>/)
   assert.doesNotMatch(html, / · /)
 })

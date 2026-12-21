@@ -65,7 +65,7 @@ export function todayPage(modules: Module[], state: State, v: View) {
   const side = summaries.filter(m => m.todayZone === 'rail').map(m => rail(sum(m))).join('')
   // Main stack: what needs attention, then yesterday's numbers. The rail (what waits for you, crash) is shorter and stays in
   // view beside it; on a phone it follows the main stack. Two stacks instead of one grid, so no row is stretched by its tallest panel.
-  return board(section('Cần để ý', alerts, al.length ? `${al.length} việc` : '', 'alerts', { span: 'all' }) + main
+  return board(section('Cần để ý', alerts, al.length ? `${al.length} việc` : '', 'alerts', { span: 'all', cls: al.length ? 'needs-you' : '' }) + main
     + section('Đang chờ bạn', wl, waiting.length ? `${waiting.length} việc${oneSource ? `, từ ${waiting[0].from}` : ''}` : '', 'waiting', { zone: 'rail' }) + side, { sticky: true })
 }
 
@@ -84,7 +84,7 @@ export function groupPage(group: GroupId, modules: Module[], state: State, v: Vi
 function attentionSection(modules: Module[], state: State, v: View) {
   const al = collectAlerts(modules, state, v).filter(a => a.href?.startsWith('/ops'))
   const body = al.length ? `<ul class="alerts">${al.map(a => alertLine(a, v)).join('')}</ul>` : '<p class="calm">Không có gì cần xử lý, các nguồn đang chạy tốt.</p>'
-  return section('Cần xử lý', body, al.length ? `${al.length} việc` : '', 'attention', { span: 'all' })
+  return section('Cần xử lý', body, al.length ? `${al.length} việc` : '', 'attention', { span: 'all', cls: al.length ? 'needs-you' : '' })
 }
 
 const every = (m: Module) => m.daily ? `mỗi ngày ${m.daily}` : !m.every ? '' : m.every < 120 ? `mỗi ${m.every} s` : m.every < 7200 ? `mỗi ${m.every / 60} phút` : `mỗi ${m.every / 3600} giờ`
@@ -113,5 +113,5 @@ export function healthSection(modules: Module[], state: State, now: number, next
   const ran = ms.filter(m => state[m.id]?.ok && !state[m.id]?.unset).length, idle = ok.length - ran
   const said = `${ran} nguồn chạy tốt${idle ? `, ${idle} chưa chạy hay chưa cấu hình` : ''}`
   const body = (bad ? table(rows.filter(r => r.failed)) : '') + (ok.length ? `<details><summary>${said}, xem từng nguồn</summary>${table(ok)}</details>` : '')
-  return section('Nguồn dữ liệu', body, bad ? `${bad} trong ${ms.length} nguồn lỗi ở lần chạy cuối` : `${ms.length} nguồn`, 'health', { span: 'all' })
+  return section('Nguồn dữ liệu', body, bad ? `${bad} trong ${ms.length} nguồn lỗi ở lần chạy cuối` : `${ms.length} nguồn`, 'health', { span: 'all', cls: bad ? 'needs-you' : '' })
 }

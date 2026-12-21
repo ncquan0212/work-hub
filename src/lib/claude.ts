@@ -1,7 +1,7 @@
 // Everything that is specific to Claude Code, the AI that runs Develop tasks (config `ai: "claude"`).
 // Another AI = another file like this one; the contract and the probes it must pass: docs/architecture.md "Đổi AI".
 // What the rest of the hub uses: `features`, `DEFAULT_LABEL`, `binary`, `turnArgs`, `message`, `isCommand`, `parse`
-// (→ NeutralEvent), `describeTool`. The runner (src/runner/runner.ts) sees the CLI's output only as NeutralEvents.
+// (→ NeutralEvent), `describeTool`, `runningShells`. The runner (src/runner/runner.ts) sees the CLI's output only as NeutralEvents.
 // Owner 2026-11-09: full access, because a task can be analysis or a report, not only code. Every MCP server
 // (Databuckets with no cap), any command, no cost cap. A turn runs like the owner's own sessions: auto mode (its
 // classifier blocks what is risky), and the owner's and the repo's settings and CLAUDE.md (≤ 5 agents, git status
@@ -12,8 +12,10 @@
 //    the task's own worktree when the task asks for one (`isolated`).
 // Probed 2026-11-09 (CLI 2.1.289, runner env): Databuckets listed, both CLAUDE.md loaded, write in cwd denied,
 // write outside allowed, `git push` denied. Not bypassPermissions: it would drop the classifier.
+import { execFile } from 'node:child_process'
 import { existsSync, readFileSync, rmSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { promisify } from 'node:util'
 import { APPS, CHROME_BROWSERS, CHROME_NOTE, CODE, DATA, HOME, RC_DIR, rcKeyPath, REPOS, WORKTREES } from '../config.ts'
 import type { RunMode, Task } from '../modules/develop/store.ts'
 import { markerFile } from '../runner/chrome-guard.ts'
@@ -56,6 +58,12 @@ export const features = {
   // (probe 2026-11-09: a puzzle answered "2" still spent ~360 output tokens, 458 with thinking on). Adaptive models decide.
   efforts: { low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max' } as Record<string, string>,
 }
+
+/** Env a turn adds to the runner's own (D36). The CLI picks tools by entrypoint: only `claude-vscode` gets Artifact,
+ *  ArtifactComments, ArtifactData, the artifact and slides skills, a scratchpad and fast mode; `cli` and the default
+ *  `sdk-cli` do not (probe 2026-12-02, CLI 2.1.289; a headless publish with auto mode went through, nothing denied).
+ *  Undocumented: re-probe after a CLI update with the command in D36. */
+export const turnEnv = { CLAUDE_CODE_ENTRYPOINT: 'claude-vscode' }
 
 /** What a task with no model and no effort runs (the account's own), as ~/.claude/settings.json says, read once: `model`;
  *  `effortLevel`, or the one effortLevel every `modelSettings` entry has (the owner's: xhigh for each). '' = unknown. */
@@ -231,7 +239,9 @@ export function parse(line: string): NeutralEvent[] {
   if (o.type === 'system' && o.subtype === 'commands_changed' && Array.isArray(o.commands))
     ev.push({ kind: 'commands', list: o.commands.filter((c: any) => typeof c?.name === 'string' && c.name && !TERMINAL_ONLY.has(c.name))
       .map((c: any) => ({ name: String(c.name), description: String(c.description ?? '').replace(/\s+/g, ' ').trim(), hint: String(c.argumentHint ?? '') })) })
-  if (o.type === 'system' && o.subtype === 'background_tasks_changed') ev.push({ kind: 'jobs', pending: o.tasks?.length ?? 0 })
+  // ambient: not work, and never ends (the watch an Artifact publish arms, re-armed on every --resume): counted, it held
+  // every later turn of task #63 open until the idle kill, the page saying "Chờ việc chạy nền" (CLI 2.1.289, 2026-12-04)
+  if (o.type === 'system' && o.subtype === 'background_tasks_changed') ev.push({ kind: 'jobs', pending: (o.tasks ?? []).filter((t: any) => !t?.ambient).length })
   // one result per turn inside the session: a turn that started a background job ends with "started", and the job's
   // completion starts another turn. total_cost_usd is the session's running total: background agents included (probe
   // 2026-11-09: 0.41 then 0.67), and every earlier turn too, since --resume restores it (task #3: 2.11, 2.54, 6.55, 7.04, 7.66)
@@ -242,6 +252,34 @@ export function parse(line: string): NeutralEvent[] {
     subtype: o.subtype == null ? undefined : String(o.subtype), text: o.result == null ? undefined : String(o.result) })
   return ev
 }
+
+// The shell commands a session runs (Bash tool, foreground or moved to the background), for the runner's stuck-command
+// check (D37). claude starts each as `zsh -c source ~/.claude/shell-snapshots/snapshot-… && eval '<command>' …`, a
+// direct child that leads its own process group (seen 07/12 and 09/12, CLI 2.1.289); MCP servers are other children.
+// Only such a leader counts: killing a group claude itself is in would kill the session.
+const SNAPSHOT = /shell-snapshots[\\/]snapshot-/
+/** ps time: macOS m:ss.cc (minutes past 59 too), Linux [d-]hh:mm:ss → seconds. */
+const cpuSeconds = (t: string) => {
+  const [d, hms] = t.includes('-') ? t.split('-') : ['0', t]
+  return Number(d) * 86_400 + hms.split(':').reduce((s, p) => s * 60 + Number(p), 0)
+}
+/** `ps -o pid=,pgid=,ppid=,time=,command=` output → the shell groups of the claude process `pid`: group id → CPU seconds
+ *  of every process in it so far, and the command claude ran (what the owner reads). */
+export function shellGroups(ps: string, pid: number) {
+  const rows = ps.split('\n').flatMap(l => {
+    const m = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/.exec(l)
+    return m ? [{ pid: +m[1], pgid: +m[2], ppid: +m[3], cpu: cpuSeconds(m[4]), command: m[5] }] : []
+  })
+  const groups = new Map<number, { cpu: number; command: string }>()
+  for (const r of rows) if (r.ppid === pid && r.pgid === r.pid && SNAPSHOT.test(r.command))
+    groups.set(r.pid, { cpu: 0, command: (/eval '(.*)' < \/dev\/null/.exec(r.command)?.[1] ?? r.command).replace(/'"'"'/g, "'") })
+  for (const r of rows) { const g = groups.get(r.pgid); if (g) g.cpu += r.cpu }
+  return groups
+}
+const run = promisify(execFile)
+/** The shell groups of a running claude process (empty on Windows, which has no ps: nothing is watched there). */
+export const runningShells = (pid: number): Promise<Map<number, { cpu: number; command: string }>> => process.platform === 'win32' ? Promise.resolve(new Map())
+  : run('ps', ['-A', '-ww', '-o', 'pid=,pgid=,ppid=,time=,command='], { maxBuffer: 16 << 20 }).then(r => shellGroups(r.stdout, pid), () => new Map())
 
 /** Short human line for one tool call in the stream (shown live on the task page). */
 export function describeTool(name: string, input: any): string {

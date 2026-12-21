@@ -27,12 +27,7 @@ export type App = {
   playAccount?: string              // that account's name, for the page
   storeTitle?: string               // the app's title in Play Console's app list (defaults to name)
   feedbackSubject?: string          // regex, case-insensitive: subjects of this app's feedback mails
-  kpiType?: KpiType                 // main scale of the company KPI scorecard (the sheet's Type column; D0 = IAA)
-  kpiFeatureEvent?: string | string[] // event(s) of the app's main features: a user with any of them used one (KPI Use Feature/Home)
-  kpiHomeEvent?: string             // event sent on entering Home: Use Feature/Home's denominator (absent: every new user, as the company page)
 }
-export const KPI_TYPES = ['IAA', 'Hybrid', 'IAP'] as const
-export type KpiType = (typeof KPI_TYPES)[number]
 export type Repo = { key: string; name: string; repo: string }
 export type Browser = { id: string; name: string }
 /** Chrome profiles the bridge extension runs in, by role: `falcon` = signed in to Chrome with the company account
@@ -59,13 +54,12 @@ type File = {
   ai?: string
   segmentSync?: SegmentSync
   adbDevices?: Record<string, string>
-  admobNativeReport?: string
 }
 
 /** Modules on when the file names none: the ones that need no account, plus those that follow the apps in the file
  *  (owner 2026-11-11: teammates' hubs call Databuckets too). A module of this list with no app or no login says
  *  "chưa cấu hình" instead of failing. */
-export const DEFAULT_MODULES = ['develop', 'usage', 'agents', 'repos', 'notify', 'report', 'kpi', 'track', 'crash', 'rc', 'listing']
+export const DEFAULT_MODULES = ['develop', 'usage', 'agents', 'repos', 'notify', 'report', 'track', 'crash', 'rc', 'listing']
 
 function load(): File {
   if (!existsSync(CONFIG_FILE)) return {}
@@ -80,10 +74,6 @@ function load(): File {
     keys.add(a.key)
     // gmail compiles it when the registry imports the module: a typo would stop the hub with a raw SyntaxError
     if (a.feedbackSubject) try { new RegExp(a.feedbackSubject, 'i') } catch { throw new Error(`${CONFIG_FILE}: feedbackSubject của app ${a.key} không phải regex hợp lệ`) }
-    if (a.kpiType && !KPI_TYPES.includes(a.kpiType)) throw new Error(`${CONFIG_FILE}: kpiType của app ${a.key} phải là ${KPI_TYPES.join(', ')}`)
-    // it goes into an EQL string
-    for (const f of ['kpiFeatureEvent', 'kpiHomeEvent'] as const)
-      if (![a[f] ?? []].flat().every(e => /^[A-Za-z][A-Za-z0-9_]{1,59}$/.test(e))) throw new Error(`${CONFIG_FILE}: ${f} của app ${a.key} là tên event (hoặc danh sách tên) chỉ gồm chữ, số và dấu gạch dưới`)
   }
   if (f.jiraHost && !/^https:\/\/[^/]+\/?$/.test(f.jiraHost)) throw new Error(`${CONFIG_FILE}: jiraHost phải có dạng https://jira.cong-ty.com`)
   for (const [d, role] of Object.entries(f.chromeDomains ?? {}))
@@ -93,9 +83,6 @@ function load(): File {
   // it goes into adb's arguments (no shell), and onto the page
   for (const [n, ip] of Object.entries(f.adbDevices ?? {}))
     if (typeof ip !== 'string' || !/^[A-Za-z0-9.:-]+$/.test(ip)) throw new Error(`${CONFIG_FILE}: adbDevices["${n}"] phải là IP tailnet của máy (vd. 100.69.155.55)`)
-  // the bridge opens it in the publisher profile: an AdMob report page, nothing else
-  if (f.admobNativeReport && !/^https:\/\/admob\.google\.com\/v2\/reports\/[\w-]+\/view(\?[\w=&%.~-]*)?$/.test(f.admobNativeReport))
-    throw new Error(`${CONFIG_FILE}: admobNativeReport phải là link một báo cáo AdMob đã lưu (https://admob.google.com/v2/reports/…/view)`)
   const ss = f.segmentSync
   if (ss && ![ss.app, ss.segment, ss.mediaSource].every(x => typeof x === 'string' && x)) throw new Error(`${CONFIG_FILE}: segmentSync cần app, segment và mediaSource`)
   for (const r of f.repos ?? []) {
@@ -157,9 +144,6 @@ export const JIRA_HOST = (file.jiraHost ?? '').replace(/\/+$/, '')
 export const CHROME_DOMAINS: Record<string, ProfileRole> = file.chromeDomains ?? {}
 /** Mail from these domains is the company's own, not user feedback (Gmail panel). Default: the chromeDomains. */
 export const COMPANY_DOMAINS = file.companyDomains ?? Object.keys(CHROME_DOMAINS)
-
-/** A saved AdMob report whose CTR chart compares Apps (plan §17g): the KPI's Native CTR. '' = Databuckets' number. */
-export const ADMOB_NATIVE_REPORT = file.admobNativeReport ?? ''
 
 /** segsync's job, or null: the module says "chưa cấu hình". */
 export const SEGMENT_SYNC: SegmentSync | null = file.segmentSync ?? null

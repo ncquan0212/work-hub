@@ -7,6 +7,7 @@ import { promisify } from 'node:util'
 import { APPS, REPOS } from '../config.ts'
 import { ago, cut, empty, esc, num, section, stale } from '../core/html.ts'
 import { NotConfigured, type Module } from '../core/types.ts'
+import { ledger, ledgerCss, needsYou } from './ledger.ts'
 
 const run = promisify(execFile)
 
@@ -56,13 +57,13 @@ export type RepoRow = { key: string; name: string; error?: string; missing?: boo
 
 // A table from 48rem (name, branch and versions in the first cell, so the commit gets the width); below,
 // each repo restacks into a block: name and branch with the versions at the right, the counts as words, the commit.
-const CSS = String.raw`
+const CSS = ledgerCss('repos') + String.raw`
 .repos-wrap { overflow-x: auto; overscroll-behavior-x: contain; min-width: 0 }
 .repos-table th[scope=row] { font-weight: 400; white-space: normal; min-width: 7.5rem }
 .repos-id { display: block; min-width: 0 }
-.repos-id b { font-weight: 600; color: var(--ink) }
+.repos-id b { font-weight: 500; color: var(--ink) }
 .repos-branch { display: block; font: 400 var(--text-xs)/1.4 var(--mono); color: var(--muted); overflow-wrap: anywhere; margin-top: var(--space-3xs) }
-.repos-ver { display: flex; flex-wrap: wrap; gap: var(--space-2xs); margin-top: var(--space-xs) }
+.repos-ver { display: flex; flex-wrap: wrap; gap: var(--space-2xs); margin-top: var(--space-2xs) }
 .repos-zero { color: var(--muted) }
 .repos-commit { white-space: normal; min-width: 11rem; overflow-wrap: anywhere }
 .repos-commit .tag { margin-right: var(--space-2xs) }
@@ -122,7 +123,8 @@ export const repos: Module<RepoRow[]> = {
   },
 
   panel(s, v) {
-    const o = { span: 2 as const, cls: 'repos' }
+    // a box only when a repo that is there could not be read; counts of uncommitted files are the owner's own business, not trouble
+    const o = { span: 2 as const, cls: ledger('repos', needsYou(s, []) || !!s?.data?.some(r => r.error && !r.missing)) }
     if (!s?.data) return section(this.title, empty('Đang lấy lần đầu…'), '', 'repos', o)
     const rows = s.data.map(r => {
       const ver = [r.android?.code ? `${r.android.name} (${r.android.code})` : '', r.ios?.code ? `iOS ${r.ios.name} (${r.ios.code})` : '']
@@ -133,7 +135,7 @@ export const repos: Module<RepoRow[]> = {
       return `<tr>${name}
         <td class="num ${r.dirty ? 'warn-t' : 'repos-zero'}" data-label="chưa commit">${num(r.dirty)}</td>
         <td class="num ${r.stash ? '' : 'repos-zero'}" data-label="stash">${num(r.stash)}</td>
-        <td class="num${even ? ' repos-zero repos-even' : ''}" data-label="push/pull">${even ? '—' : `↑${r.ahead ?? '?'} ↓${r.behind ?? '?'}`}</td>
+        <td class="num${even ? ' repos-zero repos-even' : ''}" data-label="push/pull">${even ? '' : `↑${r.ahead ?? '?'} ↓${r.behind ?? '?'}`}</td>
         <td class="repos-commit"><span class="tag">${esc(r.last?.hash)}</span>${esc(cut(r.last?.subject, 90))}
           <div class="repos-meta"><span>${esc(ago(r.last?.at, v.now))}</span>${r.fetchedAt ? `<span>fetch ${esc(ago(r.fetchedAt, v.now))}</span>` : ''}</div></td></tr>`
     }).join('')

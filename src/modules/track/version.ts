@@ -43,7 +43,7 @@ const vi = (x: number, digits: number) => x.toLocaleString('vi-VN', { maximumFra
 const n0 = (x: number) => x.toLocaleString('vi-VN')
 
 function fmt(d: CmpDef, v: number | null) {
-  if (v == null || !Number.isFinite(v)) return '—'
+  if (v == null || !Number.isFinite(v)) return 'chưa có'
   return d.unit === 'pct' ? `${vi(v * 100, v < 0.1 ? 2 : 1)}%` : d.unit === 'usd3' ? usd(v, 4) : vi(v, 2)
 }
 
@@ -86,7 +86,7 @@ export function cmpTable(app: string, a: GroupFacts | undefined, b: GroupFacts |
     if (!r.a.den && !r.b.den) return ''
     shown++
     const c = verdict(r, d), t = c.tone === 'ok' ? 'ok-t' : c.tone === 'bad' ? 'bad-t' : 'muted'
-    const lift = r.lift == null ? '<span class="muted">—</span>' : `<span class="delta ${t}">${r.lift > 0 ? '▲' : r.lift < 0 ? '▼' : ''}${vi(Math.abs(r.lift * 100), 1)}%</span>`
+    const lift = r.lift == null ? '<span class="muted">chưa có</span>' : `<span class="delta ${t}">${r.lift > 0 ? '▲' : r.lift < 0 ? '▼' : ''}${vi(Math.abs(r.lift * 100), 1)}%</span>`
     return `<tr><th scope="row">${esc(d.label)}</th><td class="num track-a">${esc(fmt(d, r.a.value))}<span class="track-n${r.a.den !== baseA ? ' track-n-diff' : ''}">n=${n0(r.a.den)}</span></td>
       <td class="num track-b">${esc(fmt(d, r.b.value))}<span class="track-n${r.b.den !== baseB ? ' track-n-diff' : ''}">n=${n0(r.b.den)}</span></td><td class="num track-lift">${lift}</td>
       <td class="track-call">${c.tone === 'mute' ? `<span class="muted">${esc(c.word)}</span>` : pill(c.tone, c.word)}</td><td class="track-ev">${esc(c.ev)}</td></tr>`
@@ -119,7 +119,7 @@ export function versionPage(v: View, q: URLSearchParams) {
   // A first, then B, as everywhere on the page (Crashlytics lists by users)
   const crash = (v.slot<TrackData>('track')?.data?.crashByVersion?.[app] ?? []).filter(c => c.version === a || c.version === b).sort((x, y) => Number(x.version !== a) - Number(y.version !== a))
   const crashList = crash.length ? `<h3>Crash-free theo version</h3><p class="sub muted">FATAL, 14 ngày gần nhất, theo Crashlytics.</p>
-    <dl class="kv">${crash.map(c => `<div><dt>${c.version === a ? 'A' : 'B'} <span class="tag">${esc(c.version)}</span></dt><dd><b>${c.crashFree == null ? '—' : `${vi(c.crashFree, 2)}%`}</b> <span class="muted">trên ${n0(c.users)} user</span></dd></div>`).join('')}</dl>` : ''
+    <dl class="kv">${crash.map(c => `<div><dt>${c.version === a ? 'A' : 'B'} <span class="tag">${esc(c.version)}</span></dt><dd><b>${c.crashFree == null ? 'chưa có' : `${vi(c.crashFree, 2)}%`}</b> <span class="muted">trên ${n0(c.users)} user</span></dd></div>`).join('')}</dl>` : ''
   const method = `<details class="track-method"><summary>Cách so sánh</summary><p>User cài mới trong khoảng đã chọn (ngày UTC), chia theo version lúc cài.</p><p>${RULE}</p>
     <p>Không so retention theo version: user cập nhật bản giữa chừng nên tử số chạy sang bản mới (cần funnel first_open mới tách đúng).</p></details>`
   return board(section('Chọn hai version', form + method, '', '', { cls: 'track-aside' })

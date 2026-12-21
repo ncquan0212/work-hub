@@ -11,7 +11,7 @@ import { APPS, CHROME_BROWSERS, DATA, HOME, RC_DIR, rcKeyPath, REPOS, WORKTREES 
 import { openDb } from '../src/core/db.ts'
 import type { Req, View } from '../src/core/types.ts'
 import { develop, steps } from '../src/modules/develop/index.ts'
-import { projectDir, rulePath } from '../src/lib/claude.ts'
+import { projectDir, rulePath, shellGroups } from '../src/lib/claude.ts'
 import { ai, parseMode, SYSTEM_RULES } from '../src/modules/develop/prompts.ts'
 import { addMessage, commandsFor, composeState, contextShare, createTask, saveCommands, saveContext, getTask, initStore, messages, openTurn, queueTurn, requestCancel, turns, type RunMode, type Task, type Turn } from '../src/modules/develop/store.ts'
 import { initNotify } from '../src/lib/notify.ts'
@@ -86,7 +86,7 @@ function run(content) {
   if (prompt.includes('FAIL')) { out({ type: 'result', subtype: 'error_during_execution', is_error: true, total_cost_usd: 1 }); process.exit(1) }
   // the weekly limit: a "success" result that is an error, its text the reason (turn 221, 2026-11-12)
   if (prompt.includes('LIMIT')) { out({ type: 'result', subtype: 'success', is_error: true, total_cost_usd: 1, result: "You've hit your weekly limit" }); process.exit(1) }
-  if (prompt.includes('IMG')) return res('images=' + images, 0.1)
+  if (prompt.includes('IMG')) return res('images=' + images + ' entry=' + process.env.CLAUDE_CODE_ENTRYPOINT, 0.1)
   if (prompt.includes('BG')) { // a background job outlives the first turn; its completion starts a second one (cost is a running total)
     out({ type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 'w1' }] }); res('đang chạy workflow', 0.25)
     return setTimeout(() => { out({ type: 'system', subtype: 'background_tasks_changed', tasks: [] }); out({ type: 'assistant', message: { content: [{ type: 'text', text: 'xong: A1 A2' }] } }); res('xong: A1 A2', 0.4) }, 200)
@@ -210,7 +210,8 @@ test('runner: discuss, resume, execute in a worktree and in the main tree, failu
     const f2 = Number(db.prepare(`insert into develop_files (task_id, message_id, mime, path, bytes, at) values (?, 0, 'image/png', ?, 8, 0)`).run(bg, join(dir, 'gone.png')).lastInsertRowid)
     queueTurn(db, bg, 'discuss', 'IMG', [f1, f2])
     await Promise.all(runner.tick())
-    assert.equal(messages(db, bg).at(-1)!.text, 'images=1')
+    // ... and the turn runs as the VS Code entrypoint, which alone gets the Artifact tools (D36)
+    assert.equal(messages(db, bg).at(-1)!.text, 'images=1 entry=claude-vscode')
 
     // a task that asks for its own worktree
     const iso = createTask(db, { title: 'Riêng', body: '', repo: 't', isolated: 1 })
@@ -648,5 +649,63 @@ process.stdin.on('end', () => process.exit(0))
     await Promise.all(runner.tick())
     const diff = messages(db, id).at(-1)!.text
     assert.match(diff, /theo repo:\n\nXRemote:\n[^]*File mới: A\.txt\n\nXCast:\n[^]*File mới: B\.txt$/)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('shell groups: only the commands claude runs, each its own group, CPU summed (macOS and Linux ps time)', () => {
+  const ps = [
+    '  100     1     1   0:01.00 /usr/bin/claude -p',
+    `  201   201   100   0:00.20 /bin/zsh -c source /Users/x/.claude/shell-snapshots/snapshot-zsh-1-a.sh 2>/dev/null || true && eval 'find ~ -name '"'"'*.log'"'"' | head' < /dev/null && pwd -P >| /tmp/claude-1-cwd`,
+    '  202   201   201   0:00.00 /bin/zsh -c source /Users/x/.claude/shell-snapshots/snapshot-zsh-1-a.sh',
+    '  203   201   202  1:05.50 bfs -S dfs / -name *.log',
+    '  300   300   100   0:02.00 npm exec rea-agents mcp', // an MCP server
+    '  400   100   100   0:00.00 /bin/zsh -c source /x/shell-snapshots/snapshot-zsh-1.sh', // in claude's own group: never killed
+    '  500   500   999   0:00.00 /bin/zsh -c source /x/shell-snapshots/snapshot-zsh-1.sh', // another session's
+    `  600   600   100 1-02:00:00 /bin/bash -c source /home/x/.claude/shell-snapshots/snapshot-bash-1.sh && eval 'gradle build' < /dev/null`,
+  ].join('\n')
+  const g = shellGroups(ps, 100)
+  assert.deepEqual([...g.keys()], [201, 600])
+  assert.equal(g.get(201)!.cpu.toFixed(2), '65.70'); assert.equal(g.get(201)!.command, "find ~ -name '*.log' | head")
+  assert.deepEqual(g.get(600), { cpu: 93_600, command: 'gradle build' })
+})
+
+test('runner: a command that uses no CPU is killed and the turn ends as usual; one that uses CPU runs on, past the idle limit (D37)', { skip: process.platform === 'win32' && 'the fake claude is a shebang script, and Windows has no ps' }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'hub-stuck-'))
+  try {
+    const repo = join(dir, 'repo'); execFileSync('git', ['init', '-q', repo])
+    // a command moved to the background as claude runs one: its own process group, the snapshot path on its command line.
+    // STUCK waits forever on nothing (like the find blocked on ~/Library/Containers); BUSY works, then ends by itself
+    const fake = `#!/usr/bin/env node
+const out = o => console.log(JSON.stringify(o)), { spawn } = require('child_process')
+const res = text => out({ type: 'result', subtype: 'success', is_error: false, total_cost_usd: 0.1, result: text })
+process.stdin.once('data', d => {
+  const text = JSON.parse(String(d).split('\\n')[0]).message.content, busy = text === 'BUSY'
+  out({ type: 'user', isReplay: true, message: { content: text } })
+  const sh = spawn('/bin/sh', ['-c', (busy ? 'while :; do :; done' : 'sleep 30; true') + ' # shell-snapshots/snapshot-zsh-test'], { detached: true, stdio: 'ignore' })
+  out({ type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 'b1' }] }); res('chờ lệnh')
+  if (busy) setTimeout(() => process.kill(-sh.pid, 'SIGTERM'), 4500)
+  sh.on('exit', (code, sig) => {
+    out({ type: 'system', subtype: 'background_tasks_changed', tasks: [] })
+    out({ type: 'assistant', message: { content: [{ type: 'text', text: 'lệnh xong ' + sig }] } }); res('lệnh xong ' + sig)
+  })
+})
+process.stdin.on('end', () => process.exit(0))
+`
+    const claude = join(dir, 'claude'); writeFileSync(claude, fake); chmodSync(claude, 0o755)
+    const db = openDb(':memory:'); initStore(db)
+    const said = (id: number) => messages(db, id).filter(m => m.who !== 'owner').map(m => m.text)
+
+    const stuck = new Runner({ db, repos: [{ key: 't', name: 'Test', repo }], bin: claude, worktrees: join(dir, 'wt'), turnTimeoutMs: 5000, shellStuckMs: 1000 })
+    const a = createTask(db, { title: 'Tìm log', body: '', repo: 't' })
+    queueTurn(db, a, 'discuss', 'STUCK'); await Promise.all(stuck.tick())
+    assert.equal(turns(db, a).at(-1)!.status, 'done', 'not the idle kill')
+    assert.deepEqual(said(a), ['chờ lệnh', 'Hub dừng một lệnh đứng yên 0 phút (không dùng CPU, coi là kẹt): `/bin/sh -c sleep 30; true # shell-snapshots/snapshot-zsh-test`', 'lệnh xong SIGKILL'])
+
+    // runs 4.5 s with nothing in the stream, past the 2.5 s idle limit: its CPU counts as output
+    const busy = new Runner({ db, repos: [{ key: 't', name: 'Test', repo }], bin: claude, worktrees: join(dir, 'wt'), turnTimeoutMs: 2500, shellStuckMs: 2000 })
+    const b = createTask(db, { title: 'Build', body: '', repo: 't' })
+    queueTurn(db, b, 'discuss', 'BUSY'); await Promise.all(busy.tick())
+    assert.equal(turns(db, b).at(-1)!.status, 'done')
+    assert.deepEqual(said(b), ['chờ lệnh', 'lệnh xong SIGTERM'])
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })

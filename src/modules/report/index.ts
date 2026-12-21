@@ -162,7 +162,8 @@ function chartCard(app: string, title: string, unit: MetricDef['unit'], s: Serie
   const chart = lineChart({ title, days: s.days, fmt: x => fmtUnit(unit, x), axisFmt: (x, hi, step) => axisUnit(unit, x, hi, step), markers, series: chartSeries(s, cohort) })
   // the chart itself opens the zoom too (a tap on a phone); the "Phóng to" link is the one keyboards and readers get
   const zoom = `<a class="report-zoom-link" href="${esc(zoomHref(app, id))}" tabindex="-1" aria-hidden="true">${chart}</a>`
-  return section(title, `${figure(s, unit, id, cohort)}${zoom}${note ? `<p class="report-note">${esc(note)}</p>` : ''}${gap ? `<p class="report-note">${esc(gap)}</p>` : ''}${dayTable(s, unit, cohort, 14)}`, '', `report-${id}`,
+  // the figure and its two arrows are one reading line (side by side where the cell is wide); the cell around the card is a seam of its group
+  return section(title, `<div class="report-read">${figure(s, unit, id, cohort)}</div>${zoom}${note ? `<p class="report-note">${esc(note)}</p>` : ''}${gap ? `<p class="report-note">${esc(gap)}</p>` : ''}${dayTable(s, unit, cohort, 14)}`, '', `report-${id}`,
     { cls: 'report-chart', act: `${h ? `<span class="muted">${cohort ? 'cài ' : ''}${esc(ddmm(h.day))}</span> ` : ''}<a href="${esc(zoomHref(app, id))}" aria-label="Phóng to ${esc(title)}">Phóng to</a>` })
 }
 
@@ -184,7 +185,7 @@ function zoomPage(v: View, app: string, id: string, range: string | null) {
   const chip = (d: string, label: string, on: boolean) => `<a href="${esc(zoomHref(app, id))}?d=${d}"${on ? ' aria-current="page"' : ''}>${label}</a>`
   const chips = [...RANGES.filter(r => r < all).map(r => chip(String(r), `${r} ngày`, n === r)), chip('all', 'Tất cả', n === all)].join('')
   const h = headline(s)
-  const head = `<div class="report-zoom-head"><a class="report-zoom-back" href="/report/app/${esc(app)}#report-${esc(id)}">← ${esc(a.name)}</a>
+  const head = `<div class="report-zoom-head"><a class="report-zoom-back btn ghost" href="/report/app/${esc(app)}#report-${esc(id)}">${esc(a.name)}</a>
     <h1>${esc(def.label)}</h1>${h ? `<span class="muted">${cohort ? 'cài ' : 'đến '}${esc(ddmm(h.day))}</span>` : ''}
     <nav class="report-apps report-range" aria-label="Khoảng ngày">${chips}</nav></div>`
   const chart = bigChart({ title: `${def.label} ${a.name}, ${n} ngày`, days: s.days, fmt: x => fmtUnit(unit, x), axisFmt: (x, hi, step) => axisUnit(unit, x, hi, step), markers, series: chartSeries(s, cohort) })
@@ -219,7 +220,7 @@ export function spans(n: number, max: number) {
 /** The cards of one group in a grid of their own, each cell carrying its span at 2, 3 and 4 board columns (--s2, --s3, --s4). */
 function cardGrid(cards: string[]) {
   const [s2, s3, s4] = [2, 3, 4].map(m => spans(cards.length, m))
-  return `<div class="report-cards">${cards.map((c, i) => `<div class="report-cell" style="--s2:${s2[i]};--s3:${s3[i]};--s4:${s4[i]}">${c}</div>`).join('')}</div>`
+  return `<div class="report-cards seam">${cards.map((c, i) => `<div class="report-cell" style="--s2:${s2[i]};--s3:${s3[i]};--s4:${s4[i]}">${c}</div>`).join('')}</div>`
 }
 
 const groupId = (g: string) => `report-grp-${g}`
@@ -293,8 +294,9 @@ export const report: Module<ReportData> = {
     return { runs }
   },
 
-  // The apps' summary: a table from 48rem (one row per app, each cell the figure, its delta and 30 days of
-  // shape), restacked below that into one labelled block per app (2 metrics a row, 3 from 40rem).
+  // The apps' summary: one row per app, from 48rem a table. DAU is the lead figure of the row, set large with its 30-day trace
+  // (the only chart of the row); the other five metrics are a figure and its arrow each. Below 48rem it restacks into one labelled
+  // block per app (DAU across the block, the rest 2 a row, 3 from 40rem).
   panel(s, v) {
     const cols = [['dau', 'DAU'], ['new', 'User mới'], ['iaa', 'Doanh thu ads'], ['arpdau', 'ARPDAU'], ['d1', 'Retention D1'], ['crash_free', 'Crash-free']] as const
     const tail = <T,>(xs: T[]) => xs.slice(-30)
@@ -311,20 +313,23 @@ export const report: Module<ReportData> = {
         const k = id === 'd1' ? { unit: 'pct' as const, s: sm.d1 } : (x => x && { unit: x.m.unit, s: x.s })(sm.key.find(x => x.m.id === id))
         const h = k && headline(k.s)
         const text = id === 'd1' && d1Day ? `${label}, cài ${ddmm(d1Day)}` : label // the phone layout has no column head: the label carries it
-        if (!k || !h) return `<td class="num" data-label="${esc(text)}">—</td>`
+        const lead = id === 'dau'
+        if (!k || !h) return `<td class="num" data-label="${esc(text)}">chưa có</td>`
         const odd = id !== 'new' && id !== 'd1' && outlier(k.s.values) // same check as alerts()
-        return `<td class="num" data-label="${esc(text)}"><span class="report-v">${esc(fmtUnit(k.unit, h.v))}</span>
-          <span class="report-d">${delta(h.vsMa7, id, '') || '<span class="muted">—</span>'}</span>${id === 'd1' && !d1Day ? `<span class="report-day">cài ${esc(ddmm(h.day))}</span>` : ''}
+        return `<td class="num${lead ? ' report-lead' : ''}" data-label="${esc(text)}"><span class="report-v">${esc(fmtUnit(k.unit, h.v))}</span>
+          <span class="report-d">${delta(h.vsMa7, id, '') || '<span class="muted">chưa có</span>'}</span>${id === 'd1' && !d1Day ? `<span class="report-day">cài ${esc(ddmm(h.day))}</span>` : ''}
           ${sparkline(tail(k.s.values), tail(k.s.ma7), `${label} ${a.name} 30 ngày; đường đậm là MA7`)}${odd ? pill('warn', 'Bất thường') : ''}</td>`
       }).join('')}</tr>`
     }).join('')
     // the run's error as the alerts say it (Vietnamese reason, pieces joined by commas), never the raw " · " of the stored text
     const err = s && !s.ok && s.at ? `<p class="report-err">${pill('warn', 'Lỗi')}<span>Lần chạy ${esc(ago(s.at, v.now))} lỗi: ${esc(plainError(s.error, 90))}. Số bên dưới là số đã lưu, đến ngày ghi ở từng app.</span></p>` : ''
     const runs = s?.data?.runs ?? []
+    // a step that went well is a line of plain text with its tick; only a failed or unconfigured one is a chip (the ledger stays calm when all is well)
+    const step1 = (r: Run) => r.ok && r.error ? pill('mute', `${r.name}: chưa cấu hình`) : r.ok ? `<span><span class="ok-t">✓</span> ${esc(r.name)}, <span class="measured">${Math.round(r.ms / 1000)} s</span></span>` : pill('bad', `✗ ${r.name}, ${Math.round(r.ms / 1000)} s`)
     const foot = `<div class="report-foot"><p>Đường nhỏ là 30 ngày, nét đậm là MA7. Bất thường: ngoài khoảng MA28 ± 2σ. Chạy mỗi ngày lúc 07:05.</p>${runs.length
-      ? `<div class="report-runs"><span class="muted">Lần lấy số ${esc(ago(s?.dataAt, v.now))}:</span>${runs.map(r => r.ok && r.error ? pill('mute', `${r.name}: chưa cấu hình`) : pill(r.ok ? 'ok' : 'bad', `${r.ok ? '✓' : '✗'} ${r.name}, ${Math.round(r.ms / 1000)} s`)).join('')}</div>` : ''}</div>`
+      ? `<div class="report-runs"><span class="muted">Lần lấy số ${esc(ago(s?.dataAt, v.now))}:</span>${runs.map(step1).join('')}</div>` : ''}</div>`
     const th = ([id, l]: readonly [string, string]) => `<th scope="col" class="num">${esc(l)}${id === 'd1' && d1Day ? `<span class="report-day">cài ${esc(ddmm(d1Day))}</span>` : ''}</th>`
-    return section(`Hôm qua của ${APPS.length} app`, `${err}<table class="report-sum"><thead><tr><th scope="col">App</th>${cols.map(th).join('')}</tr></thead><tbody>${rows}</tbody></table>${foot}`,
+    return section(`Hôm qua của ${APPS.length} app`, `<div class="report-body"><div class="report-main">${err}<table class="report-sum"><thead><tr><th scope="col">App</th>${cols.map(th).join('')}</tr></thead><tbody>${rows}</tbody></table></div>${foot}</div>`,
       'Ngày UTC. Mũi tên là thay đổi tương đối so với MA7 của 7 ngày trước đó, kể cả ở cột %: từ 15% xuống 12% là ▼20%.', 'report', { span: 'all', cls: 'report-panel' })
   },
 
@@ -343,7 +348,7 @@ export const report: Module<ReportData> = {
       }).join('')
       return `<a class="tile" href="/report/app/${esc(a.key)}"><div class="tile-name">${esc(a.name)}<span>${esc(sm.last.slice(8, 10))}/${esc(sm.last.slice(5, 7))}</span></div>${fig}${spark}${kv ? `<dl class="kv">${kv}</dl>` : ''}</a>`
     }).filter(Boolean).join('')
-    return tiles ? `<div class="board-head"><h2>Hôm qua của ${APPS.length} app</h2><p>Ngày UTC; mũi tên so với MA7 của 7 ngày trước đó.</p></div><div class="tiles">${tiles}</div>` : ''
+    return tiles ? `<div class="board-head"><h2>Hôm qua của ${APPS.length} app</h2><p>Ngày UTC; mũi tên so với MA7 của 7 ngày trước đó.</p></div><div class="tiles seam report-tiles">${tiles}</div>` : ''
   },
 
   alerts(_s, v) {
@@ -381,23 +386,29 @@ export const report: Module<ReportData> = {
   }],
 
   css: String.raw`
-/* summary (group page): a table from 48rem, one labelled block per app below */
+/* summary (group page): one row per app. DAU leads (large, with its trace), the other five are a figure and an arrow. A table from 48rem, one
+   labelled block per app below. From 120rem the table keeps a reading width and the notes and the run ledger sit beside it. */
+.report-body { display: grid; gap: var(--space-md); min-width: 0 }
+.report-main { display: grid; gap: var(--space-sm); min-width: 0 }
 .report-err { display: flex; align-items: baseline; gap: var(--space-xs); font-size: var(--text-sm) }
 .report-err > span:last-child { min-width: 0; overflow-wrap: anywhere }
 .report-sum { table-layout: fixed }
 .report-sum th, .report-sum td { white-space: normal }
 .report-sum thead th:first-child { width: 7rem }
+.report-sum thead th:nth-child(2) { width: 22% }
 .report-sum thead th { vertical-align: bottom }
-.report-sum tbody th, .report-sum tbody td { padding-top: var(--space-sm); padding-bottom: var(--space-sm) }
-.report-sum tbody th { font-weight: 600 }
+.report-sum tbody th, .report-sum tbody td { padding-top: var(--space-md); padding-bottom: var(--space-md); vertical-align: baseline } /* baselines, so the large DAU and the small figures sit on one line */
+.report-sum tbody th { font-weight: 500 }
 .report-day { display: block; font-size: var(--text-xs); font-weight: 400; color: var(--muted) }
-.report-v { display: block; font-size: var(--text-lg); font-weight: 600; line-height: 1.25; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; white-space: nowrap }
+.report-v { display: block; font-size: var(--text-md); font-weight: 500; line-height: 1.25; font-variant-numeric: tabular-nums; white-space: nowrap }
+.report-lead .report-v { color: var(--cool); font-size: var(--text-2xl); line-height: 1.1 }
 .report-d { display: block; font-size: var(--text-xs); white-space: nowrap }
 .report-d .delta { font-size: var(--text-xs) }
 .report-sum .pill { margin-top: var(--space-xs) }
-.report-sum svg.spark { height: 28px; margin-top: var(--space-xs) }
-.report-foot { display: grid; gap: var(--space-xs); padding-top: var(--space-sm); border-top: 1px solid var(--rule); font-size: var(--text-xs); color: var(--muted) }
-.report-runs { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2xs) var(--space-xs) }
+.report-sum svg.spark { height: 32px; max-width: 9rem; margin: var(--space-xs) 0 0 auto }
+.report-sum svg.spark .area { display: none } /* one line (MA7) over the faint daily trace: no fill under it */
+.report-foot { display: grid; gap: var(--space-xs); align-content: start; padding-top: var(--space-sm); border-top: 1px solid var(--rule); font-size: var(--text-xs); color: var(--muted) }
+.report-runs { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2xs) var(--space-md) }
 .report-runs .pill { white-space: normal; line-height: 1.3 }
 @media (max-width: 47.99rem) {
   .report-sum, .report-sum tbody { display: block }
@@ -408,6 +419,12 @@ export const report: Module<ReportData> = {
   .report-sum tbody th { grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-sm); font-size: var(--text-lg) }
   .report-sum td::before { content: attr(data-label); display: block; font-size: var(--text-xs); color: var(--muted) }
   .report-sum .report-none td { grid-column: 1 / -1 }
+  /* DAU across the block: its figure and arrow on the left, the trace to their right */
+  .report-sum tbody tr > td.report-lead { grid-column: 1 / -1; display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "label label" "v s" "d s"; column-gap: var(--space-lg); align-items: end }
+  .report-lead::before { grid-area: label }
+  .report-lead .report-v { grid-area: v } .report-lead .report-d { grid-area: d }
+  .report-sum .report-lead svg.spark { grid-area: s; align-self: center; width: 100%; max-width: none; margin: 0; height: 40px }
+  .report-lead .pill { grid-column: 1; justify-self: start }
 }
 @media (min-width: 40rem) and (max-width: 47.99rem) { .report-sum tr { grid-template-columns: repeat(3, minmax(0, 1fr)) } }
 @media (min-width: 48rem) and (max-width: 79.99rem) {
@@ -415,35 +432,49 @@ export const report: Module<ReportData> = {
   .report-sum tr > :first-child { padding-left: 0 } .report-sum tr > :last-child { padding-right: 0 }
   .report-sum thead th:first-child { width: 6rem }
 }
-/* "0,0522 US$" at 18px is 105px in a 96px cell at 768 (it was 99px and fit at 820): the figures drop to 15px on the narrowest tablets */
-@media (min-width: 48rem) and (max-width: 50.99rem) { .report-v { font-size: var(--text-md) } }
-@media (min-width: 80rem) { .report-sum thead th:first-child { width: 10rem } .report-v { font-size: var(--text-xl) } .report-sum svg.spark { height: 36px } }
+/* "0,0522 US$" at 15px is 84px in a 96px cell at 768: the figures stay at 15px on the narrowest tablets, the DAU at 22px */
+@media (min-width: 48rem) and (max-width: 50.99rem) { .report-lead .report-v { font-size: var(--text-xl) } }
+@media (min-width: 80rem) {
+  .report-sum thead th:first-child { width: 10rem } .report-v { font-size: var(--text-lg) } .report-lead .report-v { font-size: var(--text-fig) } .report-sum svg.spark { height: 36px }
+}
+@media (min-width: 120rem) {
+  .report-body { grid-template-columns: minmax(0, 96rem) minmax(18rem, 1fr); gap: var(--space-xl); align-items: start }
+  .report-foot { padding-top: 0; border-top: 0 }
+  .report-runs { display: grid; justify-items: start }
+}
 
-/* detail page: app tabs, the reading line, chart panels */
+/* hôm nay: the four apps are one surface divided by seams, not four boxes */
+.report-tiles { gap: 1px }
+.report-tiles > .tile { border: 0; border-radius: 0 }
+@media (hover: hover) { .report-tiles > a.tile:hover { background: var(--paper-3) } }
+.report-tiles > .tile:focus-visible { outline-offset: -2px } /* the seam clips what is drawn outside it */
+
+/* detail page: app tabs, the way to a group, the reading line, then each group as one surface of charts */
 .report-page { display: grid; gap: var(--space-md); min-width: 0 }
 .report-page > .board { grid-auto-flow: row; margin-top: var(--space-xs); align-items: stretch }
 @media (hover: none) { .report-hover { display: none } }
 .report-page .board-head:not(:first-child) { margin-top: var(--space-md) }
-.report-apps { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: var(--space-3xs); padding: var(--space-3xs); background: var(--paper-2); border-radius: var(--radius-pill) }
-.report-apps a { display: flex; align-items: center; justify-content: center; min-height: 40px; padding: 0 var(--space-xs); border-radius: var(--radius-pill); color: var(--muted);
+.report-apps { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: var(--space-3xs); padding: var(--space-3xs); background: var(--paper-2); border: 1px solid var(--rule); border-radius: var(--radius-pill) }
+.report-apps a { display: flex; align-items: center; justify-content: center; min-height: 40px; padding: 0 var(--space-xs); border-radius: var(--radius-xs); color: var(--muted);
   font-size: var(--text-sm); font-weight: 500; text-decoration: none; white-space: nowrap; transition: background-color var(--dur-micro) var(--ease-out), color var(--dur-micro) var(--ease-out) }
 .report-apps a[aria-current="page"] { background: var(--accent-soft); color: var(--ink); font-weight: 600 }
 @media (hover: hover) { .report-apps a:not([aria-current]):hover { background: var(--paper-3); color: var(--ink) } }
 @media (min-width: 40rem) { .report-apps { justify-self: start; grid-auto-columns: auto } .report-apps a { padding: 0 var(--space-lg) } }
-/* jump chips: the page is 46 charts long. A scrolling row to the screen edge on a phone (the chip cut at the edge says there are more), wrapped from 40rem */
-.report-jump { display: flex; gap: var(--space-xs); overflow-x: auto; scrollbar-width: none; margin-inline: calc(-1 * var(--gutter)); padding: var(--space-3xs) var(--gutter) }
+/* the way to a group: the page is 46 charts long. Plain links on a hairline (a scrolling row to the screen edge on a phone: the link cut at the edge says there are more), wrapped from 40rem */
+.report-jump { display: flex; gap: var(--space-lg); overflow-x: auto; scrollbar-width: none; margin-inline: calc(-1 * var(--gutter)); padding: 0 var(--gutter); border-bottom: 1px solid var(--rule) }
 .report-jump::-webkit-scrollbar { display: none }
-.report-jump a { flex: none; display: inline-flex; align-items: center; min-height: 40px; padding: 0 var(--space-md); border-radius: var(--radius-pill); box-shadow: inset 0 0 0 1px var(--rule-2);
-  color: var(--ink-2); font-size: var(--text-sm); font-weight: 500; text-decoration: none; white-space: nowrap; transition: background-color var(--dur-micro) var(--ease-out), color var(--dur-micro) var(--ease-out) }
-@media (hover: hover) { .report-jump a:hover { background: var(--paper-3); color: var(--ink) } }
-.report-jump a:focus-visible { outline-offset: -2px } /* the row scrolls, so it clips an outline drawn outside the chip */
-@media (min-width: 40rem) { .report-jump { flex-wrap: wrap; overflow: visible; margin-inline: 0; padding: 0 } }
+.report-jump a { flex: none; display: inline-flex; align-items: center; min-height: 40px; color: var(--ink-2); font-size: var(--text-sm); font-weight: 500; text-decoration: none; white-space: nowrap }
+@media (hover: hover) { .report-jump a:hover { color: var(--ink); text-decoration: underline; text-decoration-color: var(--accent) } }
+.report-jump a:focus-visible { outline-offset: -2px } /* the row scrolls, so it clips an outline drawn outside the link */
+@media (min-width: 40rem) { .report-jump { flex-wrap: wrap; overflow: visible; margin-inline: 0; padding: 0; column-gap: var(--space-xl) } }
 @media (pointer: coarse) { .report-jump a, .report-apps a, .report-zoom-back, .report-sum tbody th a { min-height: 44px } .report-sum tbody th a { display: inline-flex; align-items: center } }
 .report-lede { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-xs) var(--space-lg); font-size: var(--text-sm); color: var(--muted) }
 .report-lede p { flex: 1 1 28rem; max-width: 75ch }
-/* a group's charts: one cell each on a 12-column track; the cell's --s2/--s3/--s4 spans come from spans() in TS (balanced, no hole in the last row) */
-.report-cards { grid-column: 1 / -1; display: grid; gap: var(--gap); min-width: 0 }
-.report-cell { display: grid; min-width: 0 } /* the panel fills its cell, so the cards of a row are as tall as the tallest */
+/* a group's charts are one surface (.seam): a cell each on a 12-column track, a hairline between cells. The cell's --s2/--s3/--s4 spans come from
+   spans() in TS (balanced, no hole in the last row, so the seam's ground never shows) */
+.report-cards { grid-column: 1 / -1 }
+.report-cell { display: grid; min-width: 0; container-type: inline-size } /* the card fills its cell, so the cards of a row are as tall as the tallest */
+.report-cell:has(> .report-chart:target) { box-shadow: inset 2px 0 0 var(--accent) } /* where an alert or a chip landed */
 @media (min-width: 48rem) { .report-cards { grid-template-columns: repeat(12, minmax(0, 1fr)) } .report-cell { grid-column: span var(--s2) } }
 @media (min-width: 80rem) { .report-cell { grid-column: span var(--s3) } }
 @media (min-width: 120rem) { .report-cell { grid-column: span var(--s4) } }
@@ -452,18 +483,38 @@ export const report: Module<ReportData> = {
 .report-fold > summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2xs) var(--space-sm); color: var(--ink) }
 .report-fold > summary::before { align-self: center }
 .report-fold > summary span { font-size: var(--text-sm); font-weight: 400 }
-.report-chart { container-type: inline-size; gap: var(--space-xs) }
+.report-fold[open] > .report-cards { margin-top: var(--space-xs) }
+/* a chart card is a hairline-divided cell, not a panel: the cell's padding is the card's padding */
+.report-cell > .report-chart { background: none; border: 0; border-radius: 0; padding: 0; gap: var(--space-xs); align-content: start }
 .report-chart .panel-head h2 { font-size: var(--text-md) }
-.report-fig { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2xs) var(--space-sm); font-size: var(--text-sm) }
-.report-deltas { display: grid; gap: var(--space-3xs); font-size: var(--text-sm) }
-.report-chart svg.chart { margin-top: var(--space-xs) }
+.report-read { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-2xs) var(--space-md); min-height: 4.5rem; align-content: start } /* a reserved height: the plots of a row start on one line whether the two arrows fit beside the figure or wrap under it */
+.report-chart .panel-head .act a { color: var(--muted); text-decoration: none } /* twenty-two underlined "Phóng to" were noise; the chart itself opens the zoom too */
+@media (hover: hover) { .report-chart .panel-head .act a:hover { color: var(--ink); text-decoration: underline } }
+.report-fig { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2xs) var(--space-sm); font-size: var(--text-lg) }
+.report-fig > .muted { font-size: var(--text-sm) }
+.report-fig .fig { font-size: var(--text-2xl) }
+.report-deltas { display: grid; gap: var(--space-3xs); min-width: 0; font-size: var(--text-xs) }
+.report-deltas .delta { font-size: var(--text-xs) }
+.report-chart svg.chart { margin-top: var(--space-xs); max-width: 64rem }
 .report-chart .legend, .report-chart svg.chart text.val { display: none }
 .report-note { font-size: var(--text-xs); color: var(--muted) }
-/* the chart is a 600-unit viewBox drawn 300 to 600px wide: grow its labels as it shrinks so they stay about 10 to 11px */
+/* the chart is a 600-unit viewBox drawn at the width of its cell: the labels grow as it shrinks and shrink as it widens, so they stay about 10 to 13px
+   (the chart stops at 64rem, so the last step holds for every wider cell) */
 @container (max-width: 34.99rem) { .report-chart svg.chart text { font-size: 13px } }
 @container (max-width: 28.74rem) { .report-chart svg.chart text { font-size: 16px } }
 @container (max-width: 23.74rem) { .report-chart svg.chart text { font-size: 19px } }
 @container (max-width: 19.99rem) { .report-chart svg.chart text { font-size: 21px } }
+@container (min-width: 45rem) { .report-chart svg.chart text { font-size: 9px } }
+@container (min-width: 50rem) { .report-chart svg.chart text { font-size: 8px } }
+@container (min-width: 57rem) { .report-chart svg.chart text { font-size: 7px } }
+@container (min-width: 64rem) { .report-chart svg.chart text { font-size: 6.5px } }
+
+/* forced colours: fills and shadows are replaced, so what a seam, the current tab or the arrived-at card told by them needs a line */
+@media (forced-colors: active) {
+  .report-cell, .report-tiles > .tile { outline: 1px solid CanvasText; outline-offset: -1px }
+  .report-cell:has(> .report-chart:target) { box-shadow: none; border-left: 2px solid Highlight }
+  .report-apps a[aria-current="page"] { border-bottom: 2px solid Highlight }
+}
 
 /* zoom: one chart on a bare page, the first screen is the chart */
 .report-zoom-link { display: block; color: inherit; text-decoration: none; cursor: zoom-in }
@@ -472,17 +523,19 @@ export const report: Module<ReportData> = {
   height: calc(100dvh - max(var(--space-sm), env(safe-area-inset-top)) - var(--space-xs)) }
 .report-zoom-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs) var(--space-sm) }
 .report-zoom-head h1 { font-size: var(--text-xl) }
-.report-zoom-back { display: inline-flex; align-items: center; min-height: 40px; padding: 0 var(--space-md); border-radius: var(--radius-pill); background: var(--paper-2);
-  font-size: var(--text-sm); font-weight: 500; text-decoration: none; white-space: nowrap }
-@media (hover: hover) { .report-zoom-back:hover { background: var(--paper-3) } }
+.report-zoom-back { gap: var(--space-xs); padding-left: var(--space-sm) }
+.report-zoom-back::before { content: ""; width: 6px; height: 6px; border-left: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(45deg); margin-left: var(--space-2xs) } /* a chevron drawn in CSS, not an arrow typed before the name */
 .report-range { flex: 1 1 100% }
 @media (min-width: 40rem) { .report-range { flex: 0 0 auto; margin-left: auto } }
 .report-zoom-fig { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2xs) var(--space-md) }
 .report-zoom-fig .fig { font-size: var(--text-2xl) }
-.report-zoom-fig .report-deltas { display: flex; flex-wrap: wrap; gap: var(--space-2xs) var(--space-md) }
+.report-zoom-fig .report-deltas { display: flex; flex-wrap: wrap; gap: var(--space-2xs) var(--space-md); font-size: var(--text-sm) }
+.report-zoom-fig .report-deltas .delta { font-size: var(--text-sm) }
 .report-zoom-key { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3xs) var(--space-md); font-size: var(--text-xs); color: var(--muted) }
 .report-zoom-chart { flex: 1 1 auto; min-height: 12rem }
 .report-zoom-more { display: grid; gap: var(--space-sm); max-width: 60rem }
 .report-zoom-more h2 { font-size: var(--text-md); margin-top: var(--space-xs) }
+.report-zoom-more .list > li { display: grid; grid-template-columns: 4rem minmax(0, 1fr); gap: var(--space-xs); padding-block: var(--space-xs) } /* the marks are a ledger: the day, then what happened */
+.report-zoom-more .list > li:first-child { padding-top: 0 }
 `,
 }

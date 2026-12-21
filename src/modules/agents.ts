@@ -7,6 +7,7 @@ import { ago, cut, empty, esc, pill, section, stale } from '../core/html.ts'
 import type { DatabaseSync } from 'node:sqlite'
 import { NotConfigured, type Module, type Tone } from '../core/types.ts'
 import { projectDir } from '../lib/claude.ts'
+import { ledger, ledgerCss, needsYou } from './ledger.ts'
 
 const PROJECTS = join(HOME, '.claude/projects')
 const HOME_DIR = projectDir(HOME), CODE_DIR = projectDir(CODE) // "/Users/me" → "-Users-me", "C:\Users\me" → "C--Users-me"
@@ -161,53 +162,43 @@ const seenRuns = (db: DatabaseSync) => new Set((db.prepare('select run_id from a
 
 type Data = ReturnType<typeof scan>
 
-/** One line of the panel: state pill, bold title, meta spans (no dot-joins), an optional quoted excerpt. */
+/** One row of the panel: the title (a state chip before it when the state is not the group's own), the meta spans at the right (no dot-joins), an optional quoted excerpt. */
 const item = ([tone, label]: [Tone, string], title: string, meta: string[], quote?: string | null) =>
-  `<li${label ? '' : ' class="agents-plain"'}>${label ? pill(tone, label) : '<span></span>'}<span class="agents-title">${esc(title)}</span><div class="agents-meta">${meta.map(m => `<span>${esc(m)}</span>`).join('')}</div>${quote ? `<p class="agents-quote">${esc(quote)}</p>` : ''}</li>`
+  `<li><span class="agents-title">${label ? pill(tone, label) : ''}${esc(title)}</span><div class="agents-meta">${meta.map(m => `<span>${esc(m)}</span>`).join('')}</div>${quote ? `<p class="agents-quote">${esc(quote)}</p>` : ''}</li>`
 
-// the first `cap` lines show, the rest fold behind "Xem thêm N": eleven finished workflows made this panel the tallest on Vận hành
-const group = (title: string, lines: string[], cap = 5) => {
+// the first `cap` lines show, the rest fold behind "Xem thêm N": eleven finished workflows made this panel the tallest on Vận hành.
+// `mine`: the rows wait on the owner (amber rule)
+const group = (title: string, lines: string[], cap = 5, mine = false) => {
   if (!lines.length) return ''
-  // a group where no row has a chip drops the chip column, so its titles line up with the heading
-  const ul = (ls: string[]) => `<ul class="list agents-list${ls.every(l => l.startsWith('<li class="agents-plain"')) ? ' agents-nochip' : ''}">${ls.join('')}</ul>`
+  const ul = (ls: string[]) => `<ul class="list agents-list${mine ? ' agents-wait' : ''}">${ls.join('')}</ul>`
   const rest = lines.slice(cap)
-  return `<h3>${esc(title)} <span class="agents-n">${lines.length}</span></h3>${ul(lines.slice(0, cap))}${rest.length ? `<details class="agents-more"><summary>Xem thêm ${rest.length}</summary>${ul(rest)}</details>` : ''}`
+  return `<div class="agents-h"><h3>${esc(title)}</h3><span class="agents-n">${lines.length}</span></div>${ul(lines.slice(0, cap))}${rest.length ? `<details class="agents-more"><summary>Xem thêm ${rest.length}</summary>${ul(rest)}</details>` : ''}`
 }
 
-const CSS = String.raw`
+// A row is two lines: the title, with its project and age at the right, then one line of what was asked. What waits on the owner
+// carries an amber rule on its rows (a person); the rest is plain.
+const CSS = ledgerCss('agents') + String.raw`
 .agents-cols { display: grid; gap: var(--space-lg); min-width: 0 }
 @media (min-width: 48rem) { .agents-cols { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr) } }
-.agents-col { display: grid; gap: var(--space-xs); align-content: start; min-width: 0 }
-.agents-col > h3 { display: flex; align-items: baseline; gap: var(--space-xs); margin: var(--space-md) 0 0 }
-.agents-col > h3:first-child { margin-top: 0 }
+.agents-col { display: grid; gap: var(--space-xs); align-content: start; min-width: 0; container: agentscol / inline-size }
+.agents-h { display: flex; align-items: baseline; gap: var(--space-xs); margin-top: var(--space-md) }
+.agents-col > .agents-h:first-child { margin-top: 0 }
+.agents-h h3, .agents-col > h3 { font-size: var(--text-sm); color: var(--ink-2); margin: 0 }
 .agents-more { margin-top: var(--space-xs) }
 .agents-n { color: var(--muted); font-weight: 400; font-variant-numeric: tabular-nums }
-/* phone: pill and meta on one line, the title under them at full width; from 40rem the pills get their own column */
-.agents-list > li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-2xs) var(--space-sm); align-items: center }
-.agents-list .pill { justify-self: start }
-.agents-title { grid-column: 1 / -1; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere }
-.agents-meta { grid-row: 1; grid-column: 2; display: flex; flex-wrap: wrap; gap: 0 var(--space-sm); font-size: var(--text-sm); color: var(--muted); min-width: 0 }
-.agents-meta > :first-child { color: var(--ink-2); font-weight: 500; overflow-wrap: anywhere }
-.agents-quote { grid-column: 1 / -1; padding-left: var(--space-xs); border-left: 2px solid var(--rule-2); font-size: var(--text-sm); color: var(--muted);
-  overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden }
-@media (min-width: 40rem) {
-  .agents-list { grid-template-columns: max-content minmax(0, 1fr); column-gap: var(--space-sm) } /* rows without a chip leave no empty column */
-  .agents-list > li { grid-column: 1 / -1; grid-template-columns: subgrid; row-gap: var(--space-3xs); align-items: start }
-  .agents-title, .agents-meta, .agents-quote { grid-column: 2; grid-row: auto }
-  .agents-list .pill { grid-row: 1 / span 2; margin-top: 1px }
-  .agents-quote { margin-top: var(--space-2xs) }
-}
+.agents-list > li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-3xs) var(--space-sm); align-items: baseline }
+.agents-title { font-weight: 500; line-height: 1.4; overflow-wrap: anywhere }
+.agents-title .pill { margin-right: var(--space-xs) }
+.agents-meta { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0 var(--space-sm); font-size: var(--text-sm); color: var(--muted); min-width: 0 }
+.agents-quote { grid-column: 1 / -1; font-size: var(--text-sm); color: var(--muted); overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; line-clamp: 1; overflow: hidden }
+/* the owner is waited on: the group's rows carry the amber rule (the words "Chờ bạn" are in its heading) */
+.agents-wait > li { box-shadow: inset 2px 0 0 var(--accent); padding-left: var(--space-sm) }
 .agents .empty { padding: 0 }
-/* a row without a chip (the state its group already names): title, then meta, then the quote */
-.agents-list > li.agents-plain { grid-template-columns: minmax(0, 1fr) }
-.agents-list > li.agents-plain > span:empty { display: none }
-.agents-list > li.agents-plain > .agents-meta { grid-row: auto; grid-column: 1 / -1 }
-@media (min-width: 40rem) {
-  .agents-list > li.agents-plain { grid-template-columns: subgrid }
-  .agents-list > li.agents-plain > .agents-meta { grid-column: 2 }
-  /* a group where no row has a chip: one column, titles flush with the heading */
-  .agents-list.agents-nochip { grid-template-columns: minmax(0, 1fr) }
-  .agents-list.agents-nochip > li > .agents-title, .agents-list.agents-nochip > li > .agents-meta, .agents-list.agents-nochip > li > .agents-quote { grid-column: 1 }
+/* a narrow column (a phone, the workflows beside the sessions): the title takes the line, project and age go under it */
+@container agentscol (max-width: 31.99rem) {
+  .agents-list > li { grid-template-columns: minmax(0, 1fr) }
+  .agents-meta { justify-content: flex-start }
 }
 `
 
@@ -228,7 +219,8 @@ export const agents: Module<Data> = {
 
   panel(s, v) {
     const d = s?.data
-    const o = { span: 2 as const, cls: 'agents' }
+    const hot = needsYou(s, this.alerts!(s, v)) || this.waiting!(s, v).length > 0 // a session that finished its turn in the last 12 h waits on the owner
+    const o = { span: 2 as const, cls: ledger('agents', hot) }
     if (!d) return section(this.title, empty('Đang lấy lần đầu…'), '', 'agents', o)
     const dev = developSessions(v.db), seen = seenRuns(v.db)
     const session = (x: Session) => item(x.state === 'waiting' || x.state === 'running' ? ['mute', ''] : SESSION[x.state] ?? ['mute', x.state], cut(x.title ?? x.prompt ?? x.sid.slice(0, 8), 110),
@@ -240,10 +232,10 @@ export const agents: Module<Data> = {
     const runs = d.workflows.map(w => item(w.state === 'completed' ? ['mute', ''] : RUN[w.state === 'orphaned' && seen.has(w.runId) ? 'seen' : w.state] ?? ['mute', w.state], w.name,
       [w.project, w.state === 'running' || w.state === 'orphaned' ? `${w.done}/${w.started} agent` : `${w.agents ?? '?'} agent`, ago(w.lastAt ?? w.endedAt, v.now)],
       w.summary ? cut(w.summary, 200) : null))
-    const sessions = group('Chờ bạn', yours.map(session), 6) + group('Đang làm', live.map(session), 4)
+    const sessions = group('Chờ bạn', yours.map(session), 4, true) + group('Đang làm', live.map(session), 3)
     return section(this.title, `${stale(s, v.now)}<div class="agents-cols">
       <div class="agents-col">${sessions || `<h3>Session</h3>${empty('Không có session nào trong 24 giờ qua.')}`}</div>
-      <div class="agents-col">${group('Workflow', runs, 4) || `<h3>Workflow</h3>${empty('Không có workflow nào trong 24 giờ qua.')}`}</div></div>`, '24 giờ qua', 'agents', o)
+      <div class="agents-col">${group('Workflow', runs, 3) || `<h3>Workflow</h3>${empty('Không có workflow nào trong 24 giờ qua.')}`}</div></div>`, '24 giờ qua', 'agents', o)
   },
 
   alerts(s, v) {

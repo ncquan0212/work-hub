@@ -130,7 +130,7 @@ const pctText = (v: number, digits: number) => {
 }
 
 export function fmtUnit(u: Unit, v: number | null | undefined) {
-  if (v == null || !Number.isFinite(v)) return '—'
+  if (v == null || !Number.isFinite(v)) return 'chưa có'
   switch (u) {
     case 'int': return Math.round(v).toLocaleString('vi-VN')
     case 'num': return v.toLocaleString('vi-VN', { maximumFractionDigits: 2 })

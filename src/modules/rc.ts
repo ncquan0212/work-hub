@@ -6,6 +6,7 @@ import { APPS, RC_DIR, rcKeyPath, type App } from '../config.ts'
 import { ago, cut, empty, esc, pill, section, stale } from '../core/html.ts'
 import { NotConfigured, type Module } from '../core/types.ts'
 import { getJson, serviceAccountProject, serviceAccountToken } from '../lib/google.ts'
+import { ledger, ledgerCss, needsYou } from './ledger.ts'
 
 const API = 'https://firebaseremoteconfig.googleapis.com/v1/projects'
 
@@ -73,21 +74,23 @@ async function one(a: App, signal: AbortSignal): Promise<RcRow> {
   }
 }
 
-// One block per app: name, version, when, who, then the changed names as chips on a label column.
-const CSS = String.raw`
-.rc-list > li { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2xs); min-width: 0 }
-.rc-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2xs) var(--space-xs); min-width: 0 }
-.rc-head b { font-weight: 600 }
+// One ledger row per app: name, version, when; under it who and what they touched, on one line while it fits. The panel is a box
+// only while an app's template could not be read (modules/ledger.ts).
+const CSS = ledgerCss('rc-panel') + String.raw`
+.rc-list > li { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-3xs) var(--space-sm); min-width: 0 }
+.rc-head { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2xs) var(--space-xs); min-width: 0 }
+.rc-head b { font-weight: 500 }
 .rc-ver { font: 500 var(--text-sm)/1.4 var(--mono); color: var(--ink-2) }
 .rc-when { margin-left: auto; font-size: var(--text-sm); color: var(--muted); white-space: nowrap }
 .rc-by { font-size: var(--text-sm); color: var(--muted); overflow-wrap: anywhere }
-.rc-diff { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2xs); margin: var(--space-2xs) 0 0; font-size: var(--text-sm) }
-.rc-diff > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2xs) var(--space-2xs) }
+.rc-diff { display: flex; flex-wrap: wrap; gap: var(--space-2xs) var(--space-sm); margin: 0; font-size: var(--text-sm); min-width: 0 }
+.rc-diff > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2xs) var(--space-2xs); min-width: 0 }
 .rc-diff dt { color: var(--muted); margin-right: var(--space-2xs) }
 .rc-diff dd { display: contents }
 .rc-diff .ok-t, .rc-diff .bad-t { font-weight: 600 }
-.rc-same { font-size: var(--text-sm); color: var(--muted) }
-.rc-order { font-size: var(--text-sm); color: var(--warn) }
+.rc-same { flex: 1 0 100%; font-size: var(--text-sm); color: var(--muted) }
+.rc-order { flex: 1 0 100%; font-size: var(--text-sm); color: var(--warn) }
+.rc-list > li > .sub { flex: 1 0 100% }
 /* Hôm nay: one column per app from 48rem (the panel spans the main stack); a phone keeps two and a line for the rest */
 .rc-more { display: none }
 @media (max-width: 47.99rem) { .rc-today .rc-list > li:nth-child(n+3) { display: none } .rc-more { display: block } }
@@ -118,7 +121,7 @@ export const rc: Module<RcRow[]> = {
   },
 
   panel(s, v) {
-    const o = { cls: 'rc' }
+    const o = { cls: ledger('rc-panel', needsYou(s, []) || !!s?.data?.some(r => r.error)) }
     if (!s?.data) return section(this.title, empty('Đang lấy lần đầu…'), '', 'rc', o)
     return section(this.title, `${stale(s, v.now)}<ul class="list rc-list">${s.data.map(r => change(r, v, true)).join('')}</ul>`,
       'chỉ tên tham số, không hiện giá trị', 'rc', o)

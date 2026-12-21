@@ -7,7 +7,7 @@ export const TZ = 'Asia/Ho_Chi_Minh'
 export const esc = (v: unknown) => String(v ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`)
 
 export function ago(t: number | null | undefined, now: number) {
-  if (!t) return '—'
+  if (!t) return 'chưa có'
   const m = Math.round((now - t) / 60_000)
   if (m < 1) return 'vừa xong'
   if (m < 60) return `${m} phút trước`
@@ -24,13 +24,13 @@ export function until(t: number, now: number) {
 // "07:16 01/12": built from the parts, because the vi-VN locale itself writes "07:16 01-12" (a different date style from every other page)
 const CLOCK = new Intl.DateTimeFormat('vi-VN', { timeZone: TZ, hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', hourCycle: 'h23' })
 export const clock = (t: number) => { const p = Object.fromEntries(CLOCK.formatToParts(t).map(x => [x.type, x.value])); return `${p.hour}:${p.minute} ${p.day}/${p.month}` }
-/** Grouped integer; null/undefined render as "—" (older snapshots may lack a field). */
+/** Grouped integer; null/undefined render as "chưa có" (older snapshots may lack a field; Hallmark gate 19: no dash as a placeholder). */
 export const num = (x: unknown, digits = 0) =>
-  x == null || Number.isNaN(Number(x)) ? '—' : Number(x).toLocaleString('vi-VN', { maximumFractionDigits: digits, minimumFractionDigits: digits })
-export const pct = (x: number | null | undefined, digits = 1) => x == null ? '—' : `${(x * 100).toFixed(digits)}%`
+  x == null || Number.isNaN(Number(x)) ? 'chưa có' : Number(x).toLocaleString('vi-VN', { maximumFractionDigits: digits, minimumFractionDigits: digits })
+export const pct = (x: number | null | undefined, digits = 1) => x == null ? 'chưa có' : `${(x * 100).toFixed(digits)}%`
 /** US dollars in the hub's own number style with the unit AFTER the figure: "2.190 US$", "0,0522 US$". A "$" in front
  *  of a vi-VN figure reads "$2.190" as two dollars and some cents (owner 01/12). */
-export const usd = (x: unknown, digits = 0) => x == null || Number.isNaN(Number(x)) ? '—' : `${num(x, digits)} US$`
+export const usd = (x: unknown, digits = 0) => x == null || Number.isNaN(Number(x)) ? 'chưa có' : `${num(x, digits)} US$`
 /** "2026-11-30" → "30/11": the one day format of the hub (not the ISO form). */
 export const ddmm = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}`
 export const cut = (s: unknown, n: number) => { const t = String(s ?? '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1) + '…' : t }

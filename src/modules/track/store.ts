@@ -384,7 +384,7 @@ export async function daily(db: DatabaseSync, now: number, signal: AbortSignal, 
   setState(db, 'd0', now) // the attempt, before the call
   const dim: Dim = 'ver'
   try {
-    // `each` (as kpi, D31): a query the agent changed costs only its own numbers (20/11 it dropped `bucket` from Idol's mode)
+    // `each`: a query the agent changed costs only its own numbers (20/11 it dropped `bucket` from Idol's mode)
     const qs = queries(dim, 3), res = await run(qs.map(q => ({ eql: q.eql, cols: q.cols })), signal, undefined, true)
     // Idol's video/audio rates divide mode facts by its D0 facts: without the mode query they would read as 0
     const noMode = qs.some((q, i) => q.kind === 'mode' && res[i].error)

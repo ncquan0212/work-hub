@@ -10,7 +10,7 @@ test('usd: the unit follows the figure, vi-VN separators, a missing value is a d
   assert.equal(usd(2190), '2.190 US$')
   assert.equal(usd(0.0522, 4), '0,0522 US$')
   assert.equal(usd(111.76, 2), '111,76 US$')
-  assert.equal(usd(null), '—')
+  assert.equal(usd(null), 'chưa có') // gate 19 (Console redesign): a missing value is words, not a dash
   assert.equal(ddmm('2026-11-30'), '30/11')
 })
 
@@ -93,6 +93,11 @@ test('tokens: text pairs >= 4.5:1 and control borders >= 3:1 in light and dark',
     ['accent-ink', 'accent-fill', 4.5], ['accent-ink', 'accent-fill-hover', 4.5], ['accent-ink', 'bad-fill', 4.5],
     ['control', 'paper-2', 3], ['control', 'raised', 3],
     ['ink-2', 'accent-soft', 4.5], ['ink', 'warn-bg', 4.5], // the sender label on the owner's bubble (muted was 4.39:1 there), the confirm text
+    // Console (2026-12-01): the three grounds carry ink and muted text, amber text sits on all of them, the cool "instrument" blue is read on the panel,
+    // the deepest ground (fields, code) and its own tint
+    ['ink', 'paper', 4.5], ['ink', 'paper-3', 4.5], ['ink-2', 'paper-3', 4.5], ['muted', 'paper', 4.5], ['accent', 'paper', 4.5], ['accent', 'paper-3', 4.5],
+    ['cool', 'paper-2', 4.5], ['cool', 'paper-3', 4.5], ['cool', 'cool-soft', 4.5], ['ink', 'cool-soft', 4.5], ['muted', 'accent-soft', 4.5],
+    ['control', 'paper-3', 3],
   ]
   for (const dark of [false, true]) {
     const t = tokens(CSS, dark)
@@ -137,4 +142,75 @@ test('S4, S14: on touch the tabs and summaries are 44px high; high-contrast mode
   assert.match(CSS, /@media \(pointer: coarse\) \{\s*\.tabs a, details > summary \{ min-height: 44px \}/)
   assert.match(CSS, /@media \(forced-colors: active\) \{[^]*button, \.btn, \.pill, \.tag \{ border: 1px solid ButtonText \}/)
   assert.match(CSS, /--control-h: 40px/); assert.doesNotMatch(CSS, /min-height: 36px; padding: 0 var\(--space-md\)/, 'a button is as high as the field beside it')
+})
+
+// Console redesign (design.md): the system's hard rules, pinned so a later edit cannot drift back to the generated look.
+test('Console: the stylesheet starts with the Hallmark stamp, carries both colourways and both faces with Vietnamese', async () => {
+  const { readdirSync, existsSync } = await import('node:fs')
+  assert.match(CSS.trimStart(), /^\/\* Hallmark · shape: app screen · genre: modern-minimal · theme: Console/, 'gate 20: the stamp is the first non-empty line')
+  // light is the theme's "paper" colourway, dark its "graphite": amber is a person, cool blue an instrument
+  assert.match(CSS, /--paper: oklch\(98% 0\.006 85\)/); assert.match(CSS, /--paper: oklch\(17% 0\.008 250\)/)
+  for (const face of ['Hanken Grotesk', 'Reddit Mono']) for (const subset of ['latin', 'latin-ext', 'vietnamese'])
+    assert.ok(existsSync(new URL(`../src/core/fonts/${face.toLowerCase().replace(' ', '-')}-${subset}-${face === 'Reddit Mono' ? 'v5' : 'v12'}.woff2`, import.meta.url)), `${face} ${subset} is in the repo (the upstream version is in the name: the route says immutable)`)
+  // the faces the owner reads in must carry every Vietnamese letter: the unicode-range of the vietnamese file covers U+1EA0-1EF9
+  assert.match(CSS, /font-family: "Hanken Grotesk"[^}]*hanken-grotesk-vietnamese-v12\.woff2[^}]*U\+1EA0-1EF9/)
+  assert.match(CSS, /--font: "Hanken Grotesk", system-ui/); assert.match(CSS, /--mono: "Reddit Mono", ui-monospace/)
+  // every font url the CSS names is a file the server serves
+  const served = new Set(readdirSync(new URL('../src/core/fonts/', import.meta.url)))
+  for (const [, f] of CSS.matchAll(/url\(\/fonts\/([\w.-]+)\)/g)) assert.ok(served.has(f), `${f} is served`)
+  const { SECURITY_HEADERS } = await import('../src/core/server.ts')
+  assert.match(SECURITY_HEADERS['content-security-policy'], /font-src 'self'/, 'fonts come from the hub itself and nowhere else')
+  assert.doesNotMatch(SECURITY_HEADERS['content-security-policy'], /font-src[^;]*(https?:|\*)/)
+})
+
+test('Console: no shadow, blur, gradient surface, capital label or "transition: all" in the shared CSS', () => {
+  assert.doesNotMatch(CSS, /backdrop-filter/, 'no glass')
+  assert.doesNotMatch(CSS, /text-transform:\s*uppercase|font-variant:\s*small-caps/, 'labels are sentence case (Floor 9)')
+  assert.doesNotMatch(CSS, /transition:\s*all\b/)
+  assert.match(CSS, /--shadow-card: none/); assert.match(CSS, /--shadow-raised: 0 0 0 1px var\(--rule-2\)/, 'a floating thing is told by a line, not a shadow')
+  // the select chevron and the dashed swatch of the MA28 legend are drawn with a gradient; neither is a surface
+  assert.doesNotMatch(CSS.replace(/select \{[^}]*\}/g, '').replace(/\.legend \.s2 \{[^}]*\}/, ''), /(?:linear|radial|conic)-gradient\(/, 'no gradient on a surface')
+  // the focus ring appears at once: no transition on the properties a focused field gets
+  assert.doesNotMatch(CSS.match(/input\[type=text\][^{]*\{[^}]*\}/)![0], /transition/)
+  // a chip carries status in a 1px line at the chip radius; a count is amber (a person's attention), not red
+  assert.match(CSS, /\.pill \{[^}]*border: 1px solid var\(--rule-2\)[^}]*border-radius: var\(--radius-pill\)/)
+  assert.match(CSS, /\.count \{[^}]*background: var\(--accent-fill\)/)
+})
+
+// The same rules for every module's own CSS (Module.css): a module may not bring its own colours, faces, capitals, blur or heavy weights.
+// Each line of the result names the module and the offending text, so the fix is a grep away.
+test('Console: module CSS uses tokens only, no capital labels, glass, heavy weights or "transition: all"', async () => {
+  const { MODULES } = await import('../src/registry.ts')
+  const bad: string[] = []
+  const rules: [string, RegExp][] = [
+    ['literal colour', /(?:[:\s,(]#[0-9a-fA-F]{6}\b|[:\s,(]#[0-9a-fA-F]{3}\b(?![\w-])|\b(?:rgba?|hsla?|oklch|oklab|lab|lch)\()/],
+    ['font-family outside a token', /font-family:(?!\s*(?:var\(|inherit))/],
+    ['capital or small-caps label', /text-transform:\s*uppercase|font-variant(?:-caps)?:\s*(?:all-)?small-caps/],
+    ['glass or blur', /backdrop-filter|filter:\s*blur|drop-shadow\(/],
+    ['transition: all', /transition:\s*all\b/],
+    ['weight above 600', /font-weight:\s*(?:[7-9]00|bold|bolder)\b/],
+    ['gradient surface', /(?<!repeating-)(?:linear|radial|conic)-gradient\(/],
+  ]
+  for (const m of MODULES) for (const [what, re] of rules) { const hit = (m.css ?? '').match(re); if (hit) bad.push(`${m.id}: ${what}: ${hit[0].trim()}`) }
+  assert.deepEqual(bad, [])
+})
+
+test('Vận hành ledger: a panel is a box only while it holds something for the owner; its edge is the amber of a person', async () => {
+  const { needsYou, ledger, ledgerCss } = await import('../src/modules/ledger.ts')
+  assert.equal(needsYou(undefined, []), false, 'a source with no run yet is calm')
+  assert.equal(needsYou({ ok: true, at: 1 } as any, []), false)
+  assert.equal(needsYou({ ok: false, at: 1, error: 'x' } as any, []), true, 'a failing collector calls')
+  assert.equal(needsYou({ ok: true, at: 1 } as any, [{ tone: 'warn', text: 'x' }]), true, 'so does an alert')
+  assert.equal(ledger('usage', true), 'usage needs-you'); assert.equal(ledger('usage', false), 'usage usage-calm')
+  assert.match(ledgerCss('usage'), /\.usage\.usage-calm \{ background: transparent/)
+  // owner 2026-12-01 ("ít màu quá"): the panel that holds something for the owner is a warm tint as well as the amber edge
+  assert.match(CSS, /\.needs-you \{ background: color-mix\(in oklab, var\(--accent\) 9%, var\(--paper-2\)\); box-shadow: inset 2px 0 0 var\(--accent\) \}/)
+})
+
+test('notify page: a stored body is split into lines for display only, every piece escaped', async () => {
+  const { bodyLines } = await import('../src/modules/notify/index.ts')
+  const html = bodyLines('Idol Call: ANR · <img src=x onerror=alert(1)>')
+  assert.equal(html.match(/<span>/g)?.length, 2, 'one line per " · " part')
+  assert.ok(!html.includes('<img'), 'a tag in a body stays text')
+  assert.match(html, /&#60;img src=x onerror=alert\(1\)&#62;/)
 })

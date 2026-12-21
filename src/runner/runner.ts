@@ -10,7 +10,7 @@ import { promisify } from 'node:util'
 import { cut } from '../core/html.ts'
 import { log } from '../core/log.ts'
 import { notify, type Note } from '../lib/notify.ts'
-import { ai, executeNote, executePrompt, SYSTEM_RULES, taskPreamble, TURN_MAX_MS, TURN_TIMEOUT_MS, turnRules } from '../modules/develop/prompts.ts'
+import { ai, executeNote, executePrompt, SHELL_STUCK_MS, SYSTEM_RULES, taskPreamble, TURN_MAX_MS, TURN_TIMEOUT_MS, turnRules } from '../modules/develop/prompts.ts'
 import { addMessage, getFile, getTask, idleCompacts, kTokens, noteCompact, noteModel, queueIdleCompact, saveCommands, saveContext, saveWindow, setStatus, type Task, type Turn } from '../modules/develop/store.ts'
 
 const run = promisify(execFile)
@@ -22,7 +22,7 @@ function inside(dir: string, paths: string[]) {
 }
 type Repo = { key: string; name: string; repo: string }
 /** bin: the AI's CLI (ai.binary(), or a fake one in the tests). */
-export type RunnerOptions = { db: DatabaseSync; repos: Repo[]; bin: string; worktrees: string; turnTimeoutMs?: number; turnMaxMs?: number }
+export type RunnerOptions = { db: DatabaseSync; repos: Repo[]; bin: string; worktrees: string; turnTimeoutMs?: number; turnMaxMs?: number; shellStuckMs?: number }
 
 /** The child's environment: only what the CLI needs (on Windows: where the user's profile and app data are). The hub's
  *  .env (JIRA_PAT …) never reaches a turn, and GIT_OPTIONAL_LOCKS=0 keeps any git the turn runs from taking index.lock in
@@ -159,7 +159,7 @@ export class Runner {
     // the turn's own rules (task, discussion or execution) go in the system prompt with the general ones, so a message that
     // is a command, sent as it is, still has them (plan §12)
     const args = ai.turnArgs(task, turn.kind, [...turnRules(task, turn.kind, this.o.repos), ...SYSTEM_RULES])
-    const child = spawn(this.o.bin, args, { cwd, stdio: ['pipe', 'pipe', 'pipe'], env: childEnv() })
+    const child = spawn(this.o.bin, args, { cwd, stdio: ['pipe', 'pipe', 'pipe'], env: { ...childEnv(), ...ai.turnEnv } })
     child.stdin!.on('error', () => { /* claude exited before we closed stdin */ })
     const act = db.prepare('insert into develop_activity (task_id, turn_id, at, text) values (?, ?, ?, ?)')
     // images the owner attached go in as image blocks; a file gone from disk is left out rather than failing the turn
@@ -210,10 +210,32 @@ export class Runner {
     // killed only when hung: no output for turnTimeoutMs (a running workflow prints progress), or past turnMaxMs
     const idle = this.o.turnTimeoutMs ?? TURN_TIMEOUT_MS, max = this.o.turnMaxMs ?? TURN_MAX_MS
     const stop = (why: string) => () => { dying = why; child.kill('SIGTERM') }
-    let quiet = setTimeout(stop(`không có output ${Math.round(idle / 60_000)} phút`), idle)
+    let quiet: NodeJS.Timeout | undefined, closed = false
+    const hush = () => { clearTimeout(quiet); if (!closed) quiet = setTimeout(stop(`không có output ${Math.round(idle / 60_000)} phút`), idle) }
+    hush()
     const cap = setTimeout(stop(`chạy quá ${Math.round(max / 3_600_000)} giờ`), max)
+    // D37: a command that used no CPU for `stuck` is stuck, and its process group is killed. Twice (07/12, 09/12) a
+    // `find ~` that had been moved to the background sat in openat on ~/Library/Containers (macOS), the session waited on
+    // it, and the turn ran on, Claude long done, until the idle kill failed it. Killed, claude reports the job ended and
+    // the turn closes as usual, the session open all along (both times by hand). A command using CPU (an Idol build, 20+
+    // minutes with nothing in the stream) is work: it counts as output for the idle kill too.
+    const stuck = this.o.shellStuckMs ?? SHELL_STUCK_MS, seen = new Map<number, { cpu: number; at: number }>()
+    const watch = setInterval(async () => {
+      const groups = await ai.runningShells(child.pid!), now = Date.now()
+      if (closed || dying) return
+      for (const [g, s] of groups) {
+        const was = seen.get(g)
+        if (!was || s.cpu > was.cpu) { if (was) hush(); seen.set(g, { cpu: s.cpu, at: now }); continue }
+        if (now - was.at < stuck) continue
+        try { process.kill(-g, 'SIGKILL') } catch { continue } // already gone
+        seen.delete(g)
+        addMessage(db, task.id, 'system', `Hub dừng một lệnh đứng yên ${Math.round(stuck / 60_000)} phút (không dùng CPU, coi là kẹt): \`${cut(s.command.replace(/`/g, "'"), 200)}\``)
+        log('info', 'stuck command killed', { task: task.id, turn: turn.id, group: g })
+      }
+      for (const g of seen.keys()) if (!groups.has(g)) seen.delete(g)
+    }, Math.min(60_000, stuck / 4))
     createInterface({ input: child.stdout! }).on('line', line => {
-      clearTimeout(quiet); quiet = setTimeout(stop(`không có output ${Math.round(idle / 60_000)} phút`), idle)
+      hush()
       for (const e of ai.parse(line)) {
         // the model the AI really runs (an alias like "fable" follows CLI updates): kept per turn and per choice
         if (e.kind === 'model') {
@@ -268,7 +290,7 @@ export class Runner {
     })
     child.stderr!.on('data', (b: Buffer) => { stderr = (stderr + b.toString()).slice(-2000) })
     const code = await new Promise<number | null>(resolve => { child.on('close', resolve); child.on('error', () => resolve(-1)) })
-    clearTimeout(quiet); clearTimeout(cap); this.running.delete(turn.id); this.absorbers.delete(turn.id)
+    closed = true; clearTimeout(quiet); clearTimeout(cap); clearInterval(watch); this.running.delete(turn.id); this.absorbers.delete(turn.id)
     setWaiting(0)
     // replies written but never taken (the process ended first) go back to the queue and run on their own
     const unread = merged.slice(Math.max(0, echoed - lead))

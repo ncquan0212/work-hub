@@ -11,6 +11,7 @@ import { ago, cut, empty, esc, pill, section, stale } from '../core/html.ts'
 import { NotConfigured, type Alert, type Module, type Tone } from '../core/types.ts'
 import { runEql, type Row } from '../lib/databuckets.ts'
 import { notify, noteDay } from '../lib/notify.ts'
+import { ledger, ledgerCss, needsYou } from './ledger.ts'
 
 const run = promisify(execFile)
 const PARAM = 'user_segments'
@@ -85,7 +86,15 @@ const TONE: Record<Status, [Tone, string]> = { none: ['mute', 'không có campai
 
 export const segsync: Module<Run> = {
   id: 'segsync', title: 'Segment theo network', group: 'ops', zone: 'rail', daily: '07:05', timeout: 15 * 60, // runEql may wait 10 min, then rc.py
-  css: '.segsync-past { display: flex; flex-wrap: wrap; gap: 0 var(--space-md) }',
+  // the last run on a line, the older ones folded: calm, the panel is a quiet ledger section (modules/ledger.ts)
+  css: ledgerCss('segsync-panel') + String.raw`
+.segsync-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2xs) var(--space-sm) }
+.segsync-head .when { margin-left: auto; color: var(--muted); font-size: var(--text-sm) }
+.segsync-adds > li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: var(--space-3xs) var(--space-sm); overflow-wrap: anywhere }
+.segsync-adds .users { grid-row: 1; grid-column: 2; color: var(--muted); font-size: var(--text-sm); white-space: nowrap }
+.segsync-adds .name { grid-column: 1 / -1; color: var(--ink-2); font-size: var(--text-sm) }
+.segsync-past > p { display: grid; gap: var(--space-3xs); margin: 0 }
+`,
 
   init(db) {
     db.exec(`create table if not exists segsync_runs (id integer primary key, at integer not null, status text not null,
@@ -141,16 +150,18 @@ export const segsync: Module<Run> = {
 
   panel(s, v) {
     const runs = history(v.db, 7)
+    const o = { cls: ledger('segsync-panel', needsYou(s, this.alerts!(s, v))) }
     const note = SEGMENT_SYNC ? `${SEGMENT_SYNC.mediaSource} → ${SEGMENT_SYNC.segment}` : ''
-    if (!runs.length) return section(this.title, stale(s, v.now) + empty('Chưa chạy lần nào. Chạy lúc 07:05.'), note, 'segsync')
+    if (!runs.length) return section(this.title, stale(s, v.now) + empty('Chưa chạy lần nào. Chạy lúc 07:05.'), note, 'segsync', o)
     const [last, ...older] = runs
     const [tone, word] = TONE[last.status]
-    const head = `<p>${pill(tone, word)}${last.version ? ` RC v${esc(last.version)}` : ''} <span class="muted">${esc(ago(last.at, v.now))}, Databuckets thấy ${esc(last.seen)} campaign trong 7 ngày, segment có ${esc(last.total)} ID trước lần chạy</span></p>`
-    const adds = last.add.length ? `<ul class="list">${last.add.map(c => `<li><code>${esc(c.id)}</code> ${esc(cut(c.name, 60))} <span class="muted">${esc(c.users)} user</span></li>`).join('')}</ul>` : ''
+    const head = `<div class="segsync-head">${pill(tone, word)}${last.version ? `<span class="measured">RC v${esc(last.version)}</span>` : ''}<span class="when">${esc(ago(last.at, v.now))}</span></div>
+      <p class="sub muted">Databuckets thấy ${esc(last.seen)} campaign trong 7 ngày, segment có ${esc(last.total)} ID trước lần chạy</p>`
+    const adds = last.add.length ? `<ul class="list segsync-adds">${last.add.map(c => `<li><code>${esc(c.id)}</code><span class="users">${esc(c.users)} user</span><span class="name">${esc(cut(c.name, 60))}</span></li>`).join('')}</ul>` : ''
     const extra = (last.why ? `<p class="sub warn-t">${esc(last.why)}</p>` : '') + (last.error ? `<p class="sub bad-t">${esc(last.error)}</p>` : '')
       + (last.cmd && last.status !== 'published' ? `<p class="sub">Lệnh để tự chạy:</p><pre><code>${esc(last.cmd)}</code></pre>` : '')
-    const past = older.length ? `<p class="sub muted segsync-past"><span>Trước đó:</span>${older.map(r => `<span>${esc(ago(r.at, v.now))} ${esc(TONE[r.status][1])}${r.add.length ? ` (${r.add.length})` : ''}</span>`).join('')}</p>` : ''
-    return section(this.title, stale(s, v.now) + head + adds + extra + past, note, 'segsync')
+    const past = older.length ? `<details class="segsync-past"><summary>Trước đó</summary><p class="sub muted">${older.map(r => `<span>${esc(ago(r.at, v.now))} ${esc(TONE[r.status][1])}${r.add.length ? ` (${r.add.length})` : ''}</span>`).join('')}</p></details>` : ''
+    return section(this.title, stale(s, v.now) + head + adds + extra + past, note, 'segsync', o)
   },
 
   alerts(_s, v): Alert[] {

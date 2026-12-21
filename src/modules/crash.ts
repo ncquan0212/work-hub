@@ -4,21 +4,28 @@ import { APPS } from '../config.ts'
 import { cut, empty, esc, link, num, pill, section, stale } from '../core/html.ts'
 import { NotConfigured, type Module } from '../core/types.ts'
 import { summary, topIssues, type Issue } from '../lib/crashlytics.ts'
+import { ledger, ledgerCss, needsYou } from './ledger.ts'
 
 export const CRASH_FREE_MIN = 99 // % crash-free users over 24h below which an app is flagged
 
 export type CrashRow = { key: string; name: string; error?: string; crashFreeUsers?: number | null; crashUsers?: number; totalUsers?: number; anrUsers?: number; top?: Issue[] }
 
 const isLow = (c: CrashRow) => c.crashFreeUsers != null && c.crashFreeUsers < CRASH_FREE_MIN
-const freeText = (c: CrashRow) => c.crashFreeUsers == null ? '—' : `${num(c.crashFreeUsers, 2)}%`
+const freeText = (c: CrashRow) => c.crashFreeUsers == null ? 'chưa có' : `${num(c.crashFreeUsers, 2)}%`
 
-// Four apps as a 2 × 2 of figures at every width (a 3 + 1 orphan never happens); top issues in one disclosure, by app.
-const CSS = String.raw`
-.crash-apps { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-lg) var(--space-md) }
-@media (min-width: 40rem) { .crash-apps { column-gap: var(--space-lg) } }
-.crash-app { display: grid; gap: var(--space-xs); align-content: start; min-width: 0 }
-.crash-name { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2xs) var(--space-xs); font-weight: 600; min-height: var(--space-lg) }
-.crash-app .kv { margin: 0 }
+// An app is one line: its name, its crash-free figure, and under them the counts the figure came from; top issues in one
+// disclosure, by app. The panel is a box only while an app is under the line (modules/ledger.ts).
+const CSS = ledgerCss('crash-panel') + String.raw`
+.crash-list { margin: 0 }
+.crash-list > li { display: grid; gap: var(--space-3xs); min-width: 0 }
+.crash-name { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-2xs) var(--space-sm); font-weight: 500 }
+.crash-name > span:first-child { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-2xs) var(--space-xs) }
+.crash-free { display: inline-flex; align-items: baseline; gap: var(--space-xs) }
+.crash-free .unit { color: var(--muted); font-size: var(--text-sm); font-weight: 400 }
+.crash-nums { display: flex; flex-wrap: wrap; gap: 0 var(--space-md); margin: 0; font-size: var(--text-sm); color: var(--muted) }
+.crash-nums > div { display: flex; gap: var(--space-xs) }
+.crash-nums dd { margin: 0; color: var(--ink-2); font-variant-numeric: tabular-nums }
+.crash-top { margin-top: var(--space-xs) }
 .crash-top h3 { font-size: var(--text-sm); color: var(--ink-2); margin: var(--space-md) 0 var(--space-xs) }
 .crash-top summary + h3 { margin-top: var(--space-xs) }
 .crash-issues { grid-template-columns: max-content minmax(0, 1fr); column-gap: var(--space-sm) }
@@ -51,14 +58,14 @@ export const crash: Module<CrashRow[]> = {
   },
 
   panel(s, v) {
-    const o = { cls: 'crash' }
+    const o = { cls: ledger('crash-panel', needsYou(s, this.alerts!(s, v))) }
     if (!s?.data) return section(this.title, empty('Đang lấy lần đầu…'), '', 'crash', o)
     const apps = s.data.map(c => {
       const low = isLow(c)
-      const head = `<div class="crash-name"><span>${esc(c.name)}</span>${low ? pill('bad', `dưới ${CRASH_FREE_MIN}%`) : ''}</div>`
-      if (c.error) return `<div class="crash-app">${head}<p class="sub bad-t">Lỗi: ${esc(cut(c.error, 140))}</p></div>`
-      return `<div class="crash-app">${head}<div class="tile-fig"><span class="fig${low ? ' bad-t' : ''}">${freeText(c)}</span></div>
-        <dl class="kv"><div><dt>User crash</dt><dd>${num(c.crashUsers)}</dd></div><div><dt>User ANR</dt><dd>${num(c.anrUsers)}</dd></div><div><dt>Tổng user</dt><dd>${num(c.totalUsers)}</dd></div></dl></div>`
+      const name = `<span>${esc(c.name)}${low ? pill('bad', `dưới ${CRASH_FREE_MIN}%`) : ''}</span>`
+      if (c.error) return `<li><div class="crash-name">${name}</div><p class="sub bad-t">Lỗi: ${esc(cut(c.error, 140))}</p></li>`
+      return `<li><div class="crash-name">${name}<span class="crash-free"><span class="big${low ? ' bad-t' : ''}">${freeText(c)}</span><span class="unit">crash-free</span></span></div>
+        <dl class="crash-nums"><div><dt>User crash</dt><dd>${num(c.crashUsers)}</dd></div><div><dt>User ANR</dt><dd>${num(c.anrUsers)}</dd></div><div><dt>Tổng user</dt><dd>${num(c.totalUsers)}</dd></div></dl></li>`
     }).join('')
     const withIssues = s.data.filter(c => c.top?.length)
     const n = withIssues.reduce((t, c) => t + c.top!.length, 0)
@@ -68,7 +75,7 @@ export const crash: Module<CrashRow[]> = {
         ${i.subtitle ? `<span class="crash-sub">${esc(cut(i.subtitle, 120))}</span>` : ''}
         <span class="crash-meta"><span>${num(i.users)} user</span>${lo ? `<span>${esc(lo === hi ? lo : `${lo} → ${hi}`)}</span>` : ''}</span></div></li>`
     }).join('')}</ul>`).join('')
-    return section(this.title, `${stale(s, v.now)}<div class="crash-apps">${apps}</div>${n ? `<details class="crash-top"><summary>Top issue của từng app (${n})</summary>${issues}</details>` : ''}`,
+    return section(this.title, `${stale(s, v.now)}<ul class="list crash-list">${apps}</ul>${n ? `<details class="crash-top"><summary>Top issue của từng app (${n})</summary>${issues}</details>` : ''}`,
       `FATAL, cờ đỏ dưới ${CRASH_FREE_MIN}%`, 'crash', o)
   },
 

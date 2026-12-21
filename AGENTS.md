@@ -6,7 +6,7 @@ mình, với config riêng (`data/config.json`), dữ liệu và token riêng.
 Đọc theo việc:
 - [README.md](README.md): hub là gì, các trang.
 - [docs/architecture.md](docs/architecture.md): module, service, cách thêm hay bỏ một phần, đổi AI chạy Develop.
-- [docs/ui.md](docs/ui.md): khi render một panel hay một trang (token, board, component, độ rộng, xem thử).
+- [docs/ui.md](docs/ui.md): khi render một panel hay một trang (token, board, component, độ rộng, xem thử). Hệ đã khoá ở [design.md](design.md): đọc trước khi đổi màu, chữ hay dáng một thành phần.
 - [docs/config.md](docs/config.md): các trường config, module nào cần gì.
 - [docs/sources.md](docs/sources.md): từng nguồn dữ liệu, credential, giới hạn.
 - [docs/decisions.md](docs/decisions.md): quyết định kỹ thuật. Code ghi `Dxx` thì tìm ở đây.

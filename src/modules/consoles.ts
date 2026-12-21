@@ -6,10 +6,11 @@
 import { chmodSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
-import { ADMOB_NATIVE_REPORT, APPS, DATA, PROFILE_LABELS } from '../config.ts'
+import { APPS, DATA, PROFILE_LABELS } from '../config.ts'
 import { ago, cut, empty, esc, pill, section, stale, usd } from '../core/html.ts'
 import { NotConfigured, type Alert, type Module } from '../core/types.ts'
 import { bridgePage, initBridge, lastSeen, loggedOut, type PageResult } from '../lib/bridge.ts'
+import { ledger, ledgerCss, needsYou } from './ledger.ts'
 
 const SAMPLES = join(DATA, 'bridge-samples')
 
@@ -98,28 +99,9 @@ export function appPaths(p: Pick<PageResult, 'text' | 'links'>, dev: string): Re
 }
 
 type Vital = { key: string; account: string; crash: number | null; anr: number | null; url?: string; error?: string; sample?: string
-  rating?: number | null /* Play Console's default Google Play rating, for the kpi module (owner 19/11) */
   bad?: string[] /* Play's own "Hành vi xấu" cards on the overview, e.g. "Mức sử dụng bộ nhớ, bản 165 (2.0.63), hạn khắc phục thg 2 2027" */ }
 type Earnings = { today: number | null; yesterday: number | null; month: number | null; lastMonth: number | null; sample?: string; error?: string }
-// native: the KPI's Native CTR by app key, from the saved report of admobNativeReport (absent when none is set)
-export type ConsolesData = { vitals: Vital[]; admob?: Earnings /* absent when AdMob is off in this copy */; native?: { ctr: Record<string, number>; error?: string } }
-
-/** Native CTR by app key from an AdMob report page whose CTR chart compares Apps: the legend reads "<app> (Android)",
- *  ":", "11.19%" (2026-11-20; charts render in the bridge's minimized window, the table does not). An app matches the
- *  one entry holding its storeTitle (else name); none or several = no number. The chart shows the top 5 apps. */
-export function nativeCtrOf(text: string, apps = APPS): Record<string, number> {
-  const l = text.split('\n').map(s => s.trim()).filter(Boolean)
-  const i = l.findIndex((x, k) => x === 'CTR' && /^Top Apps by /.test(l[k + 1] ?? ''))
-  const seen: [string, number][] = []
-  for (let j = i + 2; i >= 0 && j < l.length && !/^Top .+ by /.test(l[j]) && l[j] !== 'See more'; j++)
-    if (l[j + 1] === ':' && /^[\d.,]+%$/.test(l[j + 2] ?? '')) { seen.push([l[j].toLowerCase(), Number(l[j + 2].replace(/[,%]/g, '')) / 100]); j += 2 }
-  const out: Record<string, number> = {}
-  for (const a of apps) {
-    const hit = seen.filter(([n]) => n.includes((a.storeTitle ?? a.name).toLowerCase()))
-    if (hit.length === 1) out[a.key] = hit[0][1]
-  }
-  return out
-}
+export type ConsolesData = { vitals: Vital[]; admob?: Earnings /* absent when AdMob is off in this copy */ }
 
 /** Play's "Hành vi xấu" (bad behavior) cards on a vitals overview, in words: the metric, its value, the release, the fix
  *  deadline. Seen 2026-11-11: Idol's ANR card names the metric after the flag, Brain's memory card names it before.
@@ -141,18 +123,6 @@ export function badBehavior(text: string): string[] {
     if (metric) out.push([`${metric}${value ? ` ${value}` : ''}`, release ? `bản ${release}` : '', deadline ? `hạn khắc phục ${deadline}` : ''].filter(Boolean).join(', '))
   })
   return [...new Set(out)]
-}
-
-/** The default Google Play rating on an app's Ratings page (user-feedback/ratings, seen 2026-11-19 on four apps): each
- *  card is value, "star", label, so the number sits two lines BEFORE its label; the line after the label is the next
- *  card's (the 28-day average). Play writes it "4.644" in Vietnamese too, while counts on the same page use "." for
- *  thousands ("24.950 Người dùng"): only one digit, a separator and up to three decimals in 1–5 is taken. Exported for tests. */
-export function playRating(text: string) {
-  const l = text.normalize('NFC').split('\n').map(x => x.trim())
-  const i = l.findIndex(x => /^(?:điểm đánh giá mặc định trên google play|default google play rating)$/i.test(x))
-  const m = i >= 2 && l[i - 1] === 'star' ? /^([1-5])(?:[.,](\d{1,3}))?$/.exec(l[i - 2]) : null
-  const v = m ? Number(`${m[1]}.${m[2] ?? 0}`) : null
-  return v != null && v <= 5 ? v : null
 }
 
 // The overview folds its metric sections on an app Play has flagged (2026-11-11: XRemote, Brain, Idol showed no rate, XCast
@@ -186,11 +156,7 @@ async function playVitals(db: DatabaseSync, signal: AbortSignal): Promise<Vital[
     })
   })
   const overview = (appPath: string) => `https://play.google.com/console/u/0${appPath}/vitals/metrics/overview`
-  const ratings = (appPath: string) => `https://play.google.com/console/u/0${appPath}/user-feedback/ratings`
-  const [pages, ratingPages] = await Promise.all([
-    Promise.all(apps.map(a => 'appPath' in a ? page(overview(a.appPath)) : null)),
-    Promise.all(apps.map(a => 'appPath' in a ? page(ratings(a.appPath), FULL_WAIT) : null)),
-  ])
+  const pages = await Promise.all(apps.map(a => 'appPath' in a ? page(overview(a.appPath)) : null))
   // the console follows the profile's language (Vietnamese; labels confirmed on XCast's page 2026-11-11). The overview
   // folds its sections now and then (XRemote and Brain at 07:05, XCast at 09:29 the same day): a rate it does not show
   // comes from that metric's detail page, read in full
@@ -204,8 +170,7 @@ async function playVitals(db: DatabaseSync, signal: AbortSignal): Promise<Vital[
     rates[w.i]![w.m] = detailPct(d.text, w.m === 'crash' ? CRASH : ANR)
   })
   return apps.map((a, i): Vital => {
-    const r = ratingPages[i], rating = r && !(r instanceof Error) ? (sample(`play-rating-${a.app.key}`, r), playRating(r.text)) : null
-    const base = { key: a.app.key, account: a.acc.account, crash: null, anr: null, rating }
+    const base = { key: a.app.key, account: a.acc.account, crash: null, anr: null }
     if (!('appPath' in a)) return { ...base, error: a.error, sample: a.sample }
     const url = overview(a.appPath), p = pages[i]!
     if (p instanceof Error) return { ...base, url, error: p.message }
@@ -223,17 +188,7 @@ async function admob(db: DatabaseSync, signal: AbortSignal): Promise<Earnings> {
   return Object.values(e).slice(0, 4).every(x => x == null) ? { ...e, error: 'đọc được trang nhưng chưa nhận ra số (cần hiệu chỉnh)' } : e
 }
 
-async function admobNative(db: DatabaseSync, signal: AbortSignal): Promise<NonNullable<ConsolesData['native']>> {
-  try {
-    const p = await bridgePage(db, 'publisher', ADMOB_NATIVE_REPORT, signal, FULL_WAIT)
-    if (loggedOut(p.finalUrl)) throw new Error(`${PROFILE_LABELS.publisher} chưa đăng nhập AdMob`)
-    sample('admob-native', p)
-    const ctr = nativeCtrOf(p.text)
-    return Object.keys(ctr).length ? { ctr } : { ctr, error: 'đọc được báo cáo nhưng không thấy biểu đồ CTR so theo App (cần chọn "App" ở biểu đồ CTR rồi lưu báo cáo)' }
-  } catch (e) { if (signal.aborted) throw e; return { ctr: {}, error: (e as Error).message } }
-}
-
-const fmt = (v: number | null, digits = 2) => v == null ? '—' : v.toLocaleString('vi-VN', { minimumFractionDigits: digits, maximumFractionDigits: digits })
+const fmt = (v: number | null, digits = 2) => v == null ? 'chưa có' : v.toLocaleString('vi-VN', { minimumFractionDigits: digits, maximumFractionDigits: digits })
 const TITLE: Record<string, string> = Object.fromEntries(PLAY.flatMap(a => a.apps.map(x => [x.key, x.title])))
 const tone = (v: number | null, bad: number) => v == null ? '' : v >= bad ? 'bad' : v >= bad * 0.8 ? 'warn' : 'ok'
 
@@ -244,7 +199,7 @@ function meter(v: number | null, bad: number, label: string) {
 }
 function rate(name: string, v: number | null, bad: number) {
   const t = tone(v, bad)
-  return `<span class="big${t === 'bad' ? ' bad-t' : ''}">${v == null ? '<span class="muted">—</span>' : `${esc(fmt(v))}%`}</span>${meter(v, bad, `${name} ${v == null ? 'chưa có số' : `${fmt(v)}%`}, ngưỡng ${fmt(bad)}%`)}${t === 'bad' ? '<div class="sub bad-t">vượt ngưỡng</div>' : t === 'warn' ? '<div class="sub warn-t">gần ngưỡng</div>' : ''}`
+  return `<div class="consoles-rate"><span class="big${t === 'bad' ? ' bad-t' : ''}">${v == null ? '<span class="muted">chưa có</span>' : `${esc(fmt(v))}%`}</span>${meter(v, bad, `${name} ${v == null ? 'chưa có số' : `${fmt(v)}%`}, ngưỡng ${fmt(bad)}%`)}${t === 'bad' ? '<div class="sub bad-t">vượt ngưỡng</div>' : t === 'warn' ? '<div class="sub warn-t">gần ngưỡng</div>' : ''}</div>`
 }
 /** The run's error says "Play: …; AdMob: …" when both sides failed: one line per source. A run saved before 01/12 joined
  *  them with a middle dot, which stays readable until the next daily run replaces it. */
@@ -273,19 +228,19 @@ export const consoles: Module<ConsolesData> = {
   async collect({ db, signal }) {
     if (OFF) throw new NotConfigured(OFF)
     // two Chrome profiles, two extensions: Play and AdMob are read at the same time
-    const [vitals, earn, native] = await Promise.all([
+    const [vitals, earn] = await Promise.all([
       !PLAY_ON ? [] : playVitals(db, signal).catch(e => { if (signal.aborted) throw e; return [{ key: '*', account: '', crash: null, anr: null, error: (e as Error).message }] as Vital[] }),
       !ADMOB_ON ? undefined : admob(db, signal).catch(e => { if (signal.aborted) throw e; return { today: null, yesterday: null, month: null, lastMonth: null, error: (e as Error).message } as Earnings }),
-      // one more page for the KPI's Native CTR (plan §17g); its failure only leaves the KPI on Databuckets' number
-      ADMOB_ON && ADMOB_NATIVE_REPORT ? admobNative(db, signal) : undefined,
     ])
     // fails only when every half this copy reads failed
     if ((!PLAY_ON || vitals.every(x => x.error)) && (!earn || earn.error))
       throw new Error([PLAY_ON && `Play: ${vitals[0]?.error}`, earn && `AdMob: ${earn.error}`].filter(Boolean).join('; '))
-    return { vitals, admob: earn, native }
+    return { vitals, admob: earn }
   },
 
-  css: String.raw`
+  // the vitals are a table (an app per row, the reading and its meter against Play's line), the earnings one row of four figures;
+  // a box only while a reading is at its line or a read failed (modules/ledger.ts)
+  css: ledgerCss('consoles-panel') + String.raw`
 .consoles-panel { container: consoles / inline-size }
 .consoles-body { display: grid; gap: var(--space-lg); min-width: 0 }
 .consoles-part { display: grid; gap: var(--space-xs); align-content: start; min-width: 0 }
@@ -294,11 +249,14 @@ export const consoles: Module<ConsolesData> = {
 .consoles-vitals th, .consoles-vitals td { white-space: normal; vertical-align: top }
 .consoles-vitals th:first-child { width: 34% }
 .consoles-vitals td:not(:first-child) { padding-right: var(--space-md) }
-.consoles-vitals .big { display: block; margin-bottom: var(--space-2xs) }
+.consoles-vitals td b { font-weight: 500 }
 .consoles-vitals td.consoles-note { padding-top: 0; font-size: var(--text-sm) }
-.consoles-meter { display: block; width: 100%; max-width: 12rem; height: 10px }
+.consoles-rate { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3xs) var(--space-sm) }
+.consoles-rate .big { min-width: 4.5rem }
+.consoles-rate .sub { flex-basis: 100%; margin: 0 }
+.consoles-meter { display: block; flex: 1 1 4rem; max-width: 9rem; height: 10px }
 .consoles-meter .track { fill: var(--rule) }
-.consoles-meter .val { fill: var(--accent) }
+.consoles-meter .val { fill: var(--cool) }
 .consoles-meter .val.warn { fill: var(--warn) }
 .consoles-meter .val.bad { fill: var(--bad) }
 .consoles-meter .limit { fill: var(--ink-2) }
@@ -308,6 +266,7 @@ export const consoles: Module<ConsolesData> = {
 .consoles-earn dd { margin: 0 }
 .consoles-samples code { font-size: var(--text-xs); overflow-wrap: anywhere }
 .consoles-samples ul { margin: 0; padding-left: var(--space-md); display: grid; gap: var(--space-2xs); color: var(--muted) }
+@container consoles (max-width: 39.99rem) { .consoles-meter { flex-basis: 100%; max-width: 100% } }
 @container consoles (min-width: 30rem) {
   .consoles-earn { grid-template-columns: repeat(4, minmax(0, 1fr)) }
 }
@@ -319,7 +278,8 @@ export const consoles: Module<ConsolesData> = {
 `,
 
   panel(s, v) {
-    if (OFF) return section(this.title, empty(`Chưa cấu hình: ${OFF}.`), '', 'consoles', { cls: 'consoles-panel', span: 3 })
+    const cls = ledger('consoles-panel', needsYou(s, this.alerts!(s, v)))
+    if (OFF) return section(this.title, empty(`Chưa cấu hình: ${OFF}.`), '', 'consoles', { cls, span: 3 })
     const d = s?.data
     const roles = ([['falcon', PLAY_ON, 'Play'], ['publisher', ADMOB_ON, 'AdMob']] as const).filter(r => r[1])
     // never read yet, or every source failed: the same layout with dashes, under what broke and what to do
@@ -336,21 +296,21 @@ export const consoles: Module<ConsolesData> = {
       : stale(s, v.now)
     const note = `đọc qua Chrome lúc ${this.daily}`
     // nothing read yet: say so in a line or two, no table of dashes
-    if (!d) return section(this.title, state, note, 'consoles', { cls: 'consoles-panel', span: 3 })
+    if (!d) return section(this.title, state, note, 'consoles', { cls, span: 3 })
     const rows = vitals.map(x => `<tr><td><b>${esc(TITLE[x.key] ?? x.key)}</b><div class="sub muted">${esc(x.account)}</div></td>
       <td>${rate('Crash', x.crash, BAD.crash)}</td><td>${rate('ANR', x.anr, BAD.anr)}</td></tr>
       ${x.bad?.length ? `<tr><td colspan="3" class="consoles-note bad-t">${esc(TITLE[x.key] ?? x.key)}: Play báo hành vi xấu: ${esc(x.bad.join('; '))}</td></tr>` : ''}
       ${x.error ? `<tr><td colspan="3" class="consoles-note warn-t">${esc(TITLE[x.key] ?? x.key)}: ${esc(x.error)}</td></tr>` : ''}`).join('')
     const samples = [...vitals.map(x => x.sample), a.sample].filter(Boolean) as string[]
     const earn = ([['Hôm nay', a.today], ['Hôm qua', a.yesterday], ['Tháng này', a.month], ['Tháng trước', a.lastMonth]] as const)
-      .map(([k, x]) => `<div><dt>${k}</dt><dd class="big">${x == null ? '<span class="muted">—</span>' : esc(usd(x, x >= 1000 ? 0 : 2))}</dd></div>`).join('')
+      .map(([k, x]) => `<div><dt>${k}</dt><dd class="big">${x == null ? '<span class="muted">chưa có</span>' : esc(usd(x, x >= 1000 ? 0 : 2))}</dd></div>`).join('')
     return section(this.title, `${state}<div class="consoles-body">
       ${PLAY_ON ? `<div class="consoles-part"><header><h3>Play vitals</h3><p>tỷ lệ user gặp crash và ANR; vạch là ngưỡng xấu của Play (crash ${esc(fmt(BAD.crash))}%, ANR ${esc(fmt(BAD.anr))}%)</p></header>
         ${playError && d ? `<p class="warn-t">${esc(cut(playError, 200))}</p>` : ''}<table class="consoles-vitals"><thead><tr><th>App</th><th>Crash</th><th>ANR</th></tr></thead><tbody>${rows}</tbody></table></div>` : ''}
       ${ADMOB_ON ? `<div class="consoles-part"><header><h3>AdMob</h3><p>số ước tính trên trang chủ AdMob, USD, làm tròn như trên trang</p></header>
         ${a.error && d ? `<p class="warn-t">${esc(cut(a.error, 200))}</p>` : ''}<dl class="consoles-earn">${earn}</dl></div>` : ''}
       </div>${samples.length ? `<details class="consoles-samples"><summary>Mẫu trang đã lưu (${samples.length}), để hiệu chỉnh bộ đọc</summary><ul>${samples.map(f => `<li><code>${esc(f)}</code></li>`).join('')}</ul></details>` : ''}`,
-      note, 'consoles', { cls: 'consoles-panel', span: 3 })
+      note, 'consoles', { cls, span: 3 })
   },
 
   alerts(s): Alert[] {

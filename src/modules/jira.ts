@@ -45,22 +45,24 @@ const dm = (d: string, today: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}${d.
 
 // Scoped styles (docs/ui.md): every selector starts with .jira-, tokens only, mobile first.
 const CSS = String.raw`
+/* Jira, read-only: groups are hairline-divided lists, a count is plain text, the key is an id (mono), the overdue chip is a status */
 .jira-panel { container-type: inline-size }
 .jira-cols { display: grid; grid-template-columns: minmax(0, 1fr) }
-.jira-col { display: grid; gap: var(--space-sm); align-content: start; min-width: 0; padding: var(--space-md) 0 }
+.jira-col { display: grid; gap: var(--space-xs); align-content: start; min-width: 0; padding: var(--space-sm) 0 }
 .jira-col:first-child { padding-top: 0 } .jira-col:last-child { padding-bottom: 0 }
 .jira-col + .jira-col { border-top: 1px solid var(--rule) }
-.jira-head { display: flex; align-items: center; gap: var(--space-xs) }
-.jira-n { min-width: 24px; height: 22px; padding: 0 var(--space-xs); border-radius: var(--radius-pill); background: var(--paper-3); color: var(--ink-2);
-  display: inline-grid; place-items: center; font-size: var(--text-xs); font-weight: 600; font-variant-numeric: tabular-nums }
+.jira-head { display: flex; align-items: baseline; gap: var(--space-xs) }
+.jira-head h3 { margin: 0; font-size: var(--text-md) }
+.jira-n { color: var(--muted); font-size: var(--text-sm); font-variant-numeric: tabular-nums }
+.jira-col .empty { padding: 0 }
 .jira-item { display: grid; gap: var(--space-2xs) }
 .jira-top { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2xs) var(--space-sm) }
-.jira-key { font-family: var(--mono); font-size: var(--text-sm); font-weight: 600 }
+.jira-key { font-family: var(--mono); font-size: var(--text-sm); font-weight: 500 }
 .jira-due { margin-left: auto; color: var(--muted); font-size: var(--text-sm); font-variant-numeric: tabular-nums }
 .jira-top .pill { margin-left: auto }
 .jira-sum { overflow-wrap: anywhere }
 .jira-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2xs) var(--space-sm); font-size: var(--text-sm); color: var(--muted) }
-.jira-make { margin-left: auto; display: inline-flex; align-items: center; min-height: 32px; font-weight: 500; white-space: nowrap }
+.jira-make { margin-left: auto; display: inline-flex; align-items: center; min-height: 32px; font-weight: 500; white-space: nowrap; color: var(--ink) }
 @media (pointer: coarse) { .jira-make { min-height: 44px } }
 @container (min-width: 44rem) {
   .jira-cols { grid-template-columns: repeat(3, minmax(0, 1fr)) }

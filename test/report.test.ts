@@ -259,7 +259,7 @@ test('Report: a change that rounds to 0,0% has no arrow; the table says the arro
   assert.match(report.panel!(undefined, v), /Mũi tên là thay đổi tương đối so với MA7 của 7 ngày trước đó, kể cả ở cột %/)
 })
 
-// ───────────── UI audit 01/12, Phase 3: Report page (DASH-05…18, Report and KPI parts) ─────────────
+// ───────────── UI audit 01/12, Phase 3: Report page (DASH-05…18) ─────────────
 
 test('Report cards: columns balanced for 2, 3, 4 board columns, and no row of a group ends in a hole (DASH-14)', () => {
   assert.deepEqual(spans(4, 3), [6, 6, 6, 6]) // 2×2 at 3 columns, not 3 + 1
@@ -292,7 +292,7 @@ test('Report app page: chips jump to the groups that exist, the 15 per-format ch
   assert.ok(page.indexOf('class="report-apps"') < page.indexOf('class="report-jump"') && page.indexOf('class="report-jump"') < page.indexOf('class="report-lede"'), 'chips right under the app tabs')
 })
 
-test('Report read-only pages (app, chart, KPI) do not reload themselves (DASH-06); the group page refresh is core/server.ts SLOW, tested in ui.test.ts', () => {
+test('Report read-only pages (app, chart) do not reload themselves (DASH-06); the group page refresh is core/server.ts SLOW, tested in ui.test.ts', () => {
   const v = reportView(), h = (path: string, params: Record<string, string>) => report.routes!.find(r => r.path === path)!.handle({ params, query: new URLSearchParams() } as any, v) as { noRefresh?: boolean }
   assert.equal(h('/report/app/:key', { key: 'xremote' }).noRefresh, true)
   assert.equal(h('/report/app/:key/chart/:id', { key: 'xremote', id: 'dau' }).noRefresh, true)
@@ -314,7 +314,8 @@ test('Report: an app in its first week (7 days or fewer of numbers) has no "week
 test('Report chart tooltip and run error: ", " between parts, never " · " (DASH-18)', () => {
   const days = Array.from({ length: 10 }, (_, i) => `2026-11-${String(i + 1).padStart(2, '0')}`)
   const html = lineChart({ title: 't', days, fmt: String, series: [{ label: 'theo ngày', cls: 'raw', values: days.map((_, i) => i) }, { label: 'MA7', cls: 's1', values: days.map((_, i) => i) }] })
-  assert.match(html, /<title>01\/11 — theo ngày: 0, MA7: 0<\/title>/)
+  // Console redesign: gate 19 names the em dash, so the hover text is "dd/mm, series: value" and a missing value says "chưa có", not "—"
+  assert.match(html, /<title>01\/11, theo ngày: 0, MA7: 0<\/title>/)
   assert.ok(!html.includes(' · '))
   // the stored error keeps " · " (Hôm nay's plainError splits on it); what Report says of it is Vietnamese pieces joined by commas
   const line = report.panel!({ ok: false, at: Date.parse('2026-12-01T01:00:00Z'), error: 'Số chính: fetch failed · Mốc RC: 503 Service Unavailable' } as any, reportView())
